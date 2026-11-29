@@ -2,6 +2,8 @@
 
 Windows desktop hotel room, guest, reservation, reception, billing, housekeeping, reporting, and database backup application.
 
+The administrator can configure the business profile, contact and tax details, logo, operating hours, currency, and application theme in **Settings**. The dashboard summarizes occupancy, arrivals and departures, completed-payment revenue, and operational alerts. In **Payments**, select a payment and choose **Print Selected Receipt** to create a branded HTML receipt that can be printed or saved as PDF from a browser.
+
 ## Requirements
 
 - Windows 10 or 11

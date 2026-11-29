@@ -37,6 +37,12 @@ class HotelBusinessTests(unittest.TestCase):
     def tearDown(self):
         self.db.conn.close()
 
+    def test_business_profile_defaults_are_seeded(self):
+        self.assertEqual(self.db.setting("hotel_name"), "Derycode Hotel")
+        self.assertEqual(self.db.setting("currency"), "UGX")
+        self.assertEqual(self.db.setting("theme"), "Ocean")
+        self.assertEqual(self.db.setting("logo_path"), "")
+
     def test_double_booking_is_prevented(self):
         arrival = date.today().isoformat()
         departure = (date.today() + timedelta(days=2)).isoformat()
@@ -67,6 +73,37 @@ class HotelBusinessTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             self.db.create_booking(self.guest_id, self.room_type_id, self.room_id,
                                    today, today, 0, 0, self.admin_id)
+
+    def test_record_payment_saves_correct_method_and_receipt(self):
+        arrival = date.today().isoformat()
+        departure = (date.today() + timedelta(days=1)).isoformat()
+        booking_id, _ = self.db.create_booking(
+            self.guest_id, self.room_type_id, self.room_id,
+            arrival, departure, 0, 0, self.admin_id,
+        )
+
+        receipt = self.db.record_payment(booking_id, self.admin_id, 12500, "Bank transfer")
+        payment = self.db.conn.execute(
+            "SELECT receipt_number,amount,method,kind,status FROM payments WHERE booking_id=?",
+            (booking_id,),
+        ).fetchone()
+
+        self.assertEqual(payment["receipt_number"], receipt)
+        self.assertEqual(payment["amount"], 12500)
+        self.assertEqual(payment["method"], "Bank transfer")
+        self.assertEqual(payment["kind"], "Payment")
+        self.assertEqual(payment["status"], "Completed")
+
+    def test_record_payment_rejects_nonpositive_amount(self):
+        arrival = date.today().isoformat()
+        departure = (date.today() + timedelta(days=1)).isoformat()
+        booking_id, _ = self.db.create_booking(
+            self.guest_id, self.room_type_id, self.room_id,
+            arrival, departure, 0, 0, self.admin_id,
+        )
+
+        with self.assertRaises(ValueError):
+            self.db.record_payment(booking_id, self.admin_id, 0, "Cash")
 
 
 if __name__ == "__main__":

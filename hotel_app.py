@@ -197,13 +197,19 @@ class Database:
             )
         defaults = {
             "hotel_name": "Derycode Hotel",
+            "business_legal_name": "",
             "hotel_address": "Kampala, Uganda",
             "hotel_phone": "",
             "hotel_email": "",
+            "website": "",
+            "business_registration": "",
+            "tax_id": "",
+            "logo_path": "",
             "currency": "UGX",
             "tax_rate": "0",
             "check_in_time": "14:00",
             "check_out_time": "11:00",
+            "theme": "Ocean",
         }
         for key, value in defaults.items():
             self.conn.execute("INSERT OR IGNORE INTO settings(key,value) VALUES (?,?)", (key, value))
@@ -258,6 +264,45 @@ class Database:
             params.append(exclude_id)
         return self.conn.execute(sql, params).fetchone()
 
+    @staticmethod
+    def new_receipt_number(booking_id):
+        timestamp = datetime.now().strftime("%Y%m%d%H%M%S%f")
+        return f"RCPT-{timestamp}-{booking_id}"
+
+    def record_payment(self, booking_id, user_id, amount, payment_method):
+        booking = self.conn.execute(
+            "SELECT guest_id,status FROM bookings WHERE id=?", (booking_id,)
+        ).fetchone()
+        if not booking:
+            raise ValueError("Booking not found.")
+        if booking["status"] in ("Cancelled", "Checked Out"):
+            raise ValueError("Payments cannot be recorded for this booking.")
+        value = money(amount)
+        if not value.is_finite() or value <= 0:
+            raise ValueError("Amount must be greater than zero.")
+        method = payment_method.strip()
+        if not method:
+            raise ValueError("Select a payment method.")
+
+        receipt = self.new_receipt_number(booking_id)
+        created_at = datetime.now().isoformat(timespec="seconds")
+        self.conn.execute("BEGIN")
+        try:
+            self.conn.execute(
+                """INSERT INTO payments(receipt_number,booking_id,guest_id,amount,method,kind,
+                   status,processed_by,created_at) VALUES (?,?,?,?,?,'Payment','Completed',?,?)""",
+                (receipt, booking_id, booking["guest_id"], float(value), method, user_id, created_at),
+            )
+            self.conn.execute(
+                "INSERT INTO audit_logs(user_id,action,details,created_at) VALUES (?,?,?,?)",
+                (user_id, "RECORD_PAYMENT", f"{receipt}: {value}", created_at),
+            )
+            self.conn.commit()
+        except Exception:
+            self.conn.rollback()
+            raise
+        return receipt
+
     def create_booking(self, guest_id, room_type_id, room_id, arrival, departure,
                        discount, deposit, user_id):
         arrival_date = date.fromisoformat(arrival)
@@ -299,7 +344,7 @@ class Database:
             )
             booking_id = cursor.lastrowid
             if money(deposit) > 0:
-                receipt = f"RCPT-{datetime.now().strftime('%Y%m%d%H%M%S')}"
+                receipt = self.new_receipt_number(booking_id)
                 self.conn.execute(
                     """INSERT INTO payments(receipt_number,booking_id,guest_id,amount,method,kind,
                        status,processed_by,created_at) VALUES (?,?,?,?,'Cash','Deposit',
@@ -369,7 +414,7 @@ class Database:
         self.conn.execute("BEGIN")
         try:
             if final > 0:
-                receipt = f"RCPT-{datetime.now().strftime('%Y%m%d%H%M%S')}-{booking_id}"
+                receipt = self.new_receipt_number(booking_id)
                 self.conn.execute(
                     """INSERT INTO payments(receipt_number,booking_id,guest_id,amount,method,kind,status,
                        processed_by,created_at) VALUES (?,?,?,?,?,'Payment','Completed',?,?)""",

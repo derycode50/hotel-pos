@@ -1,0 +1,2 @@
+Initial prerelease of the Windows desktop hotel management application. Includes room and reservation management, billing, housekeeping, reporting, and database backup/restore. Requires Windows 10/11 and Python 3.12. See the README for setup instructions. Source only; no executable is attached.
+

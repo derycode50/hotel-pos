@@ -1,0 +1,66 @@
+import os
+import tempfile
+import unittest
+from datetime import date, timedelta
+
+from hotel_app import Database
+
+
+class HotelBusinessTests(unittest.TestCase):
+    def setUp(self):
+        handle, path = tempfile.mkstemp(suffix=".db")
+        os.close(handle)
+        os.unlink(path)
+        self.db = Database(path)
+        admin = self.db.conn.execute("SELECT id FROM users WHERE username='admin'").fetchone()
+        self.admin_id = admin["id"]
+        rt = self.db.conn.execute("SELECT id FROM room_types WHERE name='Standard Single'").fetchone()
+        self.room_type_id = rt["id"]
+        self.db.conn.execute(
+            "INSERT INTO rooms(room_number,room_type_id,status,cleaning_status) VALUES ('101',?, 'Available','Ready')",
+            (self.room_type_id,),
+        )
+        self.db.conn.execute(
+            "INSERT INTO guests(guest_ref,full_name,created_at) VALUES ('G-TEST','Test Guest','2026-01-01')"
+        )
+        self.db.conn.commit()
+        self.guest_id = self.db.conn.execute("SELECT id FROM guests WHERE guest_ref='G-TEST'").fetchone()["id"]
+        self.room_id = self.db.conn.execute("SELECT id FROM rooms WHERE room_number='101'").fetchone()["id"]
+
+    def tearDown(self):
+        self.db.conn.close()
+
+    def test_double_booking_is_prevented(self):
+        arrival = date.today().isoformat()
+        departure = (date.today() + timedelta(days=2)).isoformat()
+        self.db.create_booking(self.guest_id, self.room_type_id, self.room_id,
+                               arrival, departure, 0, 0, self.admin_id)
+        with self.assertRaises(ValueError):
+            self.db.create_booking(self.guest_id, self.room_type_id, self.room_id,
+                                   arrival, departure, 0, 0, self.admin_id)
+
+    def test_check_in_and_checkout_update_status(self):
+        arrival = date.today().isoformat()
+        departure = (date.today() + timedelta(days=1)).isoformat()
+        booking_id, _ = self.db.create_booking(
+            self.guest_id, self.room_type_id, self.room_id,
+            arrival, departure, 0, 5000, self.admin_id,
+        )
+        self.db.check_in(booking_id, self.room_id, self.admin_id)
+        room = self.db.conn.execute("SELECT status FROM rooms WHERE id=?", (self.room_id,)).fetchone()
+        self.assertEqual(room["status"], "Occupied")
+        result = self.db.checkout(booking_id, self.admin_id, 100000, "Cash")
+        room = self.db.conn.execute("SELECT status,cleaning_status FROM rooms WHERE id=?", (self.room_id,)).fetchone()
+        self.assertEqual(room["status"], "Dirty")
+        self.assertEqual(room["cleaning_status"], "Dirty")
+        self.assertIn("invoice", result)
+
+    def test_departure_must_follow_arrival(self):
+        today = date.today().isoformat()
+        with self.assertRaises(ValueError):
+            self.db.create_booking(self.guest_id, self.room_type_id, self.room_id,
+                                   today, today, 0, 0, self.admin_id)
+
+
+if __name__ == "__main__":
+    unittest.main()

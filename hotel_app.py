@@ -369,10 +369,10 @@ class Database:
         self.conn.execute("BEGIN")
         try:
             if final > 0:
-                receipt = f"RCPT-{datetime.now().strftime('%Y%m%d%H%M%S')}"
+                receipt = f"RCPT-{datetime.now().strftime('%Y%m%d%H%M%S')}-{booking_id}"
                 self.conn.execute(
                     """INSERT INTO payments(receipt_number,booking_id,guest_id,amount,method,kind,status,
-                       processed_by,created_at) VALUES (?,?,?,?, 'Payment','Completed',?,?)""",
+                       processed_by,created_at) VALUES (?,?,?,?,?,'Payment','Completed',?,?)""",
                     (receipt, booking_id, booking["guest_id"], float(final), payment_method,
                      user_id, datetime.now().isoformat(timespec="seconds")),
                 )

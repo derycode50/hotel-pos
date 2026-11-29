@@ -1,9 +1,16 @@
 import os
 import tempfile
+import tkinter as tk
 import unittest
 from datetime import date, timedelta
 
+from main import HotelApp
 from hotel_app import Database
+
+
+class HotelAppStartupTests(unittest.TestCase):
+    def test_tk_window_title_method_is_not_shadowed(self):
+        self.assertIs(HotelApp.title, tk.Tk.title)
 
 
 class HotelBusinessTests(unittest.TestCase):

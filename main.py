@@ -18,6 +18,8 @@ class HotelApp(tk.Tk):
     def __init__(self):
         super().__init__()
         self.title("Derycode Hotel Management")
+        icon_path = Path(APP_DIR) / "assets" / "DerycodeHotel.ico"
+        self.iconbitmap(default=str(icon_path))
         self.geometry("1220x780")
         self.minsize(980, 640)
         self.db = Database()
@@ -175,6 +177,7 @@ class HotelApp(tk.Tk):
         colors = self.colors()
         self.configure(bg=colors["bg"])
         self.configure_styles(colors)
+        self.columnconfigure(0, weight=0)
         self.columnconfigure(1, weight=1)
         self.rowconfigure(0, weight=1)
         nav = tk.Frame(self, bg=colors["primary"], width=238)
@@ -191,23 +194,19 @@ class HotelApp(tk.Tk):
                  justify="left").pack(side="left", fill="x", expand=True)
         tk.Label(nav, text="HOTEL OPERATIONS", fg="#b9c9d8", bg=colors["primary"],
                  font=("Segoe UI", 8, "bold")).pack(anchor="w", padx=21, pady=(0, 22))
-        tk.Label(nav, text="WORKSPACE", fg="#b9c9d8", bg=colors["primary"],
-                 font=("Segoe UI", 8, "bold")).pack(anchor="w", padx=20, pady=(0, 8))
-        buttons = [
-            ("Dashboard", self.dashboard),
-            ("Rooms", self.rooms),
-            ("Guests", self.guests),
-            ("Bookings", self.bookings),
-            ("Check-in", self.checkin),
-            ("Check-out", self.checkout),
-            ("Payments", self.payments),
-            ("Housekeeping", self.housekeeping),
-            ("Maintenance", self.maintenance),
-            ("Reports", self.reports),
-            ("Users", self.users),
-            ("Website Admin", self.website_admin),
-            ("Settings", self.settings),
-            ("Database Backup", self.backup_view),
+        groups = [
+            ("OVERVIEW", [("Dashboard", self.dashboard)]),
+            ("GUEST MANAGEMENT", [("Guests", self.guests), ("Bookings", self.bookings)]),
+            ("FRONT DESK", [("Check-in", self.checkin), ("Check-out", self.checkout)]),
+            ("ROOM MANAGEMENT", [
+                ("Rooms", self.rooms), ("Housekeeping", self.housekeeping),
+                ("Maintenance", self.maintenance),
+            ]),
+            ("FINANCIAL MANAGEMENT", [("Payments", self.payments), ("Reports", self.reports)]),
+            ("ADMINISTRATION", [
+                ("Users", self.users), ("Website Admin", self.website_admin),
+                ("Settings", self.settings), ("Database Backup", self.backup_view),
+            ]),
         ]
         role = self.user["role"]
         allowed = {
@@ -215,18 +214,43 @@ class HotelApp(tk.Tk):
             "Receptionist": {"Dashboard", "Rooms", "Guests", "Bookings", "Check-in", "Check-out", "Payments", "Reports", "Housekeeping", "Maintenance"},
             "Cashier": {"Dashboard", "Guests", "Payments", "Reports", "Database Backup"},
         }
+        self.allowed_pages = allowed.get(role)
         self.nav_buttons = {}
-        for text, command in buttons:
-            if role in allowed and text not in allowed[role]:
+        self.nav_groups = {}
+        self.nav_page_groups = {}
+        for group_name, items in groups:
+            visible_items = [
+                (text, command) for text, command in items
+                if self.allowed_pages is None or text in self.allowed_pages
+            ]
+            if not visible_items:
                 continue
-            button = tk.Button(
-                nav, text=text, anchor="w", padx=18, pady=9, bd=0, fg="white",
-                bg=colors["primary"], activebackground=colors["accent"],
-                activeforeground="white", font=("Segoe UI", 10), cursor="hand2",
-                command=lambda label=text, action=command: self.show_page(label, action),
+            expanded = group_name == "OVERVIEW"
+            group_button = tk.Button(
+                nav, text=f"{'v' if expanded else '>'}  {group_name}",
+                anchor="w", padx=16, pady=6, bd=0, fg="#c8d3c9",
+                bg=colors["primary"], activebackground=colors["primary"],
+                activeforeground="white", font=("Segoe UI", 8, "bold"),
+                cursor="hand2", command=lambda name=group_name: self.toggle_nav_group(name),
             )
-            button.pack(fill="x", padx=10, pady=2)
-            self.nav_buttons[text] = button
+            group_button.pack(fill="x", padx=8, pady=(6, 1))
+            links = tk.Frame(nav, bg=colors["primary"])
+            self.nav_groups[group_name] = {
+                "button": group_button, "frame": links, "expanded": expanded,
+            }
+            if expanded:
+                links.pack(fill="x")
+            for text, command in visible_items:
+                button = tk.Button(
+                    links, text=text, anchor="w", padx=22, pady=6, bd=0,
+                    fg="white", bg=colors["primary"],
+                    activebackground=colors["accent"], activeforeground="white",
+                    font=("Segoe UI", 10), cursor="hand2",
+                    command=lambda label=text, action=command: self.show_page(label, action),
+                )
+                button.pack(fill="x", padx=10, pady=1)
+                self.nav_buttons[text] = button
+                self.nav_page_groups[text] = group_name
 
         account = tk.Frame(nav, bg=colors["primary"])
         account.pack(side="bottom", fill="x", padx=18, pady=16)
@@ -247,9 +271,14 @@ class HotelApp(tk.Tk):
         topbar = tk.Frame(main, bg=colors["card"], height=58)
         topbar.grid(row=0, column=0, sticky="ew")
         topbar.grid_propagate(False)
+        tk.Button(
+            topbar, text="Menu", command=lambda: nav.grid() if not nav.winfo_ismapped() else nav.grid_remove(),
+            bd=0, padx=12, pady=6, bg=colors["card"], fg=colors["text"],
+            activebackground=colors["border"], cursor="hand2",
+        ).pack(side="left", padx=(14, 4))
         tk.Label(topbar, text="Front desk & operations", bg=colors["card"],
                  fg=colors["text"], font=("Segoe UI", 10, "bold")).pack(
-                     side="left", padx=26
+                     side="left", padx=8
                  )
         tk.Label(topbar, text=datetime.now().strftime("%a, %d %b %Y"),
                  bg=colors["card"], fg=colors["muted"],
@@ -259,13 +288,40 @@ class HotelApp(tk.Tk):
         content.rowconfigure(0, weight=1)
         content.columnconfigure(0, weight=1)
         self.content = content
+        self.page_actions = {}
         self.show_page("Dashboard", self.dashboard)
+
+    def toggle_nav_group(self, group_name):
+        group = self.nav_groups[group_name]
+        should_expand = not group["expanded"]
+        if should_expand:
+            for name, other_group in self.nav_groups.items():
+                if name != group_name and other_group["expanded"]:
+                    other_group["expanded"] = False
+                    other_group["frame"].pack_forget()
+                    other_group["button"].configure(text=f">  {name}")
+        group["expanded"] = should_expand
+        if group["expanded"]:
+            group["frame"].pack(fill="x")
+        else:
+            group["frame"].pack_forget()
+        marker = "v" if group["expanded"] else ">"
+        group["button"].configure(text=f"{marker}  {group_name}")
 
     def show_page(self, label, command):
         colors = self.colors()
         for name, button in self.nav_buttons.items():
             button.configure(bg=colors["accent"] if name == label else colors["primary"])
+        group_name = self.nav_page_groups.get(label)
+        if group_name and not self.nav_groups[group_name]["expanded"]:
+            self.toggle_nav_group(group_name)
         command()
+
+    def open_dashboard_action(self, action, page):
+        page()
+        callback = self.page_actions.get(action)
+        if callback:
+            callback()
 
     def create_treeview(self, parent, columns, height=None, padx=0, pady=0):
         frame = ttk.Frame(parent)
@@ -322,29 +378,7 @@ class HotelApp(tk.Tk):
         colors = self.colors()
         conn = self.db.conn
         today = datetime.now().date().isoformat()
-        total_rooms = conn.execute("SELECT COUNT(*) FROM rooms").fetchone()[0]
-        occupied = conn.execute("SELECT COUNT(*) FROM rooms WHERE status='Occupied'").fetchone()[0]
-        available = conn.execute("SELECT COUNT(*) FROM rooms WHERE status='Available'").fetchone()[0]
-        occupancy = round(occupied * 100 / total_rooms) if total_rooms else 0
-        arrivals = conn.execute(
-            """SELECT COUNT(*) FROM bookings WHERE arrival_date=? AND status IN ('Confirmed','Checked In')""",
-            (today,),
-        ).fetchone()[0]
-        departures = conn.execute(
-            """SELECT COUNT(*) FROM bookings WHERE departure_date=? AND status IN ('Confirmed','Checked In')""",
-            (today,),
-        ).fetchone()[0]
-        revenue = conn.execute(
-            """SELECT COALESCE(SUM(amount),0) FROM payments
-               WHERE status='Completed' AND substr(created_at,1,10)=?""",
-            (today,),
-        ).fetchone()[0]
-        month_start = today[:8] + "01"
-        month_revenue = conn.execute(
-            """SELECT COALESCE(SUM(amount),0) FROM payments
-               WHERE status='Completed' AND substr(created_at,1,10)>=? AND substr(created_at,1,10)<=?""",
-            (month_start, today),
-        ).fetchone()[0]
+        stats = self.db.dashboard_stats(today)
         maintenance = conn.execute(
             "SELECT COUNT(*) FROM maintenance_requests WHERE status='Open'"
         ).fetchone()[0]
@@ -353,13 +387,13 @@ class HotelApp(tk.Tk):
         ).fetchone()[0]
 
         header = tk.Frame(self.content, bg=colors["bg"])
-        header.pack(fill="x", padx=25, pady=(20, 10))
-        tk.Label(header, text="Dashboard", font=("Segoe UI", 22, "bold"),
+        header.pack(fill="x", padx=25, pady=(16, 8))
+        tk.Label(header, text="Dashboard", font=("Segoe UI", 21, "bold"),
                  bg=colors["bg"], fg=colors["text"]).pack(side="left")
         tk.Label(header, text=datetime.now().strftime("%A, %d %B %Y"),
-                 font=("Segoe UI", 10), bg=colors["bg"], fg=colors["muted"]).pack(side="right", pady=10)
-        tk.Label(self.content, text=self.db.setting("hotel_name"),
-                 font=("Segoe UI", 11), bg=colors["bg"], fg=colors["muted"]).pack(anchor="w", padx=27)
+                 font=("Segoe UI", 10), bg=colors["bg"], fg=colors["muted"]).pack(
+                     side="right", pady=8
+                 )
 
         missing_profile = [
             label for key, label in (
@@ -377,64 +411,197 @@ class HotelApp(tk.Tk):
                      bg="#fff5df", fg="#6f5011", font=("Segoe UI", 9)).pack(side="left")
             ttk.Button(setup, text="Set up profile", command=self.settings).pack(side="right", padx=10, pady=5)
 
-        cards = tk.Frame(self.content, bg=colors["bg"])
-        cards.pack(fill="x", padx=20, pady=(8, 2))
-        values = [
-            ("Occupancy", f"{occupancy}%", f"{occupied} of {total_rooms} rooms"),
-            ("Available rooms", available, "Ready to assign"),
-            ("Today's arrivals", arrivals, "Expected check-ins"),
-            ("Today's departures", departures, "Expected check-outs"),
-            ("Revenue today", f"{self.db.setting('currency')} {revenue:,.0f}", "Completed payments"),
-            ("Revenue this month", f"{self.db.setting('currency')} {month_revenue:,.0f}", "Month to date"),
+        quick_actions = tk.Frame(self.content, bg=colors["bg"])
+        quick_actions.pack(fill="x", padx=23, pady=(8, 2))
+        tk.Label(quick_actions, text="QUICK ACTIONS", font=("Segoe UI", 8, "bold"),
+                 bg=colors["bg"], fg=colors["muted"]).pack(side="left", padx=(2, 8))
+        actions = [
+            ("New Booking", "Bookings", "new_booking", self.bookings),
+            ("Register Guest", "Guests", "register_guest", self.guests),
+            ("Check-in", "Check-in", None, self.checkin),
+            ("Check-out", "Check-out", None, self.checkout),
+            ("Record Payment", "Payments", "record_payment", self.payments),
+            ("Add Room", "Rooms", "add_room", self.rooms),
         ]
-        for i, (label, value, note) in enumerate(values):
-            card = tk.Frame(cards, bg=colors["card"], highlightbackground=colors["border"], highlightthickness=1)
-            card.grid(row=i // 3, column=i % 3, padx=7, pady=7, sticky="nsew")
-            cards.columnconfigure(i % 3, weight=1, uniform="dashboard_cards")
-            tk.Frame(card, bg=colors["accent"], height=4).pack(fill="x")
-            tk.Label(card, text=label, font=("Segoe UI", 9, "bold"),
-                     bg=colors["card"], fg=colors["muted"]).pack(anchor="w", padx=13, pady=(10, 0))
-            tk.Label(card, text=str(value), font=("Segoe UI", 19, "bold"),
-                     bg=colors["card"], fg=colors["text"]).pack(anchor="w", padx=13, pady=(2, 0))
-            tk.Label(card, text=note, font=("Segoe UI", 8),
-                     bg=colors["card"], fg=colors["muted"]).pack(anchor="w", padx=13, pady=(0, 10))
+        for label, required_page, action, page in actions:
+            if self.allowed_pages is not None and required_page not in self.allowed_pages:
+                continue
+            ttk.Button(
+                quick_actions, text=label,
+                command=lambda name=action, page_command=page:
+                    self.open_dashboard_action(name, page_command) if name else page_command(),
+            ).pack(side="left", padx=3)
+
+        cards = tk.Frame(self.content, bg=colors["bg"])
+        cards.pack(fill="x", padx=20, pady=(5, 2))
+        currency = self.db.setting("currency") or "UGX"
+        values = [
+            ("R", "Total rooms", stats["total_rooms"], "In inventory"),
+            ("O", "Occupied rooms", stats["occupied"], "Currently occupied"),
+            ("A", "Available rooms", stats["available"], "Ready to assign"),
+            ("B", "Reserved rooms", stats["reserved"], "Upcoming stays"),
+            ("%", "Occupancy", f"{stats['occupancy']}%", "Occupied / total"),
+            ("+", "Today's arrivals", stats["arrivals"], "Expected check-ins"),
+            ("-", "Today's departures", stats["departures"], "Expected check-outs"),
+            ("$", "Revenue today", f"{currency} {stats['revenue_today']:,.0f}", "Completed payments"),
+            ("$", "Revenue this month", f"{currency} {stats['revenue_month']:,.0f}", "Month to date"),
+            ("!", "Outstanding", f"{currency} {stats['outstanding']:,.0f}", "Estimated unpaid balances"),
+        ]
+        for index, (icon, label, value, note) in enumerate(values):
+            column = index % 5
+            card = tk.Frame(
+                cards, bg=colors["card"],
+                highlightbackground=colors["border"], highlightthickness=1,
+            )
+            card.grid(row=index // 5, column=column, padx=5, pady=5, sticky="nsew")
+            cards.columnconfigure(column, weight=1, uniform="dashboard_cards")
+            tk.Frame(card, bg=colors["accent"], height=3).pack(fill="x")
+            top = tk.Frame(card, bg=colors["card"])
+            top.pack(fill="x", padx=10, pady=(7, 0))
+            tk.Label(top, text=icon, font=("Segoe UI", 9, "bold"),
+                     bg=colors["primary"], fg="white", width=2, pady=2).pack(side="left")
+            tk.Label(top, text=label, font=("Segoe UI", 8, "bold"),
+                     bg=colors["card"], fg=colors["muted"]).pack(side="left", padx=6)
+            tk.Label(card, text=str(value), font=("Segoe UI", 15, "bold"),
+                     bg=colors["card"], fg=colors["text"]).pack(anchor="w", padx=10, pady=(2, 0))
+            tk.Label(card, text=note, font=("Segoe UI", 7),
+                     bg=colors["card"], fg=colors["muted"]).pack(anchor="w", padx=10, pady=(0, 7))
 
         middle = tk.Frame(self.content, bg=colors["bg"])
-        middle.pack(fill="x", padx=25, pady=(8, 4))
+        middle.pack(fill="x", padx=25, pady=(7, 4))
         trend_panel = tk.Frame(middle, bg=colors["card"], highlightbackground=colors["border"], highlightthickness=1)
         trend_panel.pack(side="left", fill="both", expand=True, padx=(0, 8))
-        tk.Label(trend_panel, text="Revenue - last 7 days", font=("Segoe UI", 11, "bold"),
-                 bg=colors["card"], fg=colors["text"]).pack(anchor="w", padx=14, pady=(10, 3))
-        chart = tk.Canvas(trend_panel, height=155, bg=colors["card"], highlightthickness=0)
-        chart.pack(fill="x", padx=10, pady=(0, 8))
-        start_day = (datetime.now().date() - timedelta(days=6)).isoformat()
-        daily_rows = conn.execute(
-            """SELECT substr(created_at,1,10) AS day,COALESCE(SUM(amount),0) AS total
-               FROM payments WHERE status='Completed' AND substr(created_at,1,10)>=?
-               GROUP BY substr(created_at,1,10)""",
-            (start_day,),
-        ).fetchall()
-        daily_revenue = {row["day"]: float(row["total"]) for row in daily_rows}
+        chart_header = tk.Frame(trend_panel, bg=colors["card"])
+        chart_header.pack(fill="x", padx=14, pady=(9, 2))
+        tk.Label(chart_header, text="Performance trends", font=("Segoe UI", 11, "bold"),
+                 bg=colors["card"], fg=colors["text"]).pack(side="left")
+        chart_mode = tk.StringVar(value="Revenue - 7 days")
+        chart_picker = ttk.Combobox(
+            chart_header, textvariable=chart_mode, state="readonly", width=24,
+            values=(
+                "Revenue - 7 days", "Revenue - 30 days", "Monthly revenue",
+                "Occupancy - 7 days", "Bookings - 7 days",
+            ),
+        )
+        chart_picker.pack(side="right")
+        chart = tk.Canvas(trend_panel, height=165, bg=colors["card"], highlightthickness=0)
+        chart.pack(fill="x", padx=10, pady=(0, 7))
+        chart_state = {"labels": [], "values": [], "mode": chart_mode.get()}
+
+        def chart_data(mode):
+            current_day = datetime.now().date()
+            if mode == "Monthly revenue":
+                month_indexes = [
+                    current_day.year * 12 + current_day.month - 1 - offset
+                    for offset in range(5, -1, -1)
+                ]
+                months = []
+                for month_index in month_indexes:
+                    year, month_zero_based = divmod(month_index, 12)
+                    months.append(datetime(year, month_zero_based + 1, 1).date())
+                first_month = months[0].strftime("%Y-%m")
+                last_month = months[-1].strftime("%Y-%m")
+                rows = conn.execute(
+                    """SELECT substr(created_at,1,7) AS period,COALESCE(SUM(amount),0) AS total
+                       FROM payments WHERE status='Completed' AND substr(created_at,1,7)>=?
+                         AND substr(created_at,1,7)<=? GROUP BY substr(created_at,1,7)""",
+                    (first_month, last_month),
+                ).fetchall()
+                totals = {row["period"]: float(row["total"]) for row in rows}
+                return [month.strftime("%b") for month in months], [
+                    totals.get(month.strftime("%Y-%m"), 0) for month in months
+                ]
+
+            days = [
+                current_day - timedelta(days=offset)
+                for offset in range(6, -1, -1)
+            ]
+            start_day = days[0].isoformat()
+            end_day = days[-1].isoformat()
+            if mode == "Occupancy - 7 days":
+                occupancy_values = []
+                for day in days:
+                    count = conn.execute(
+                        """SELECT COUNT(DISTINCT c.room_id)
+                           FROM checkins c LEFT JOIN checkouts co ON co.booking_id=c.booking_id
+                           WHERE date(c.checked_in_at)<=?
+                             AND (co.checked_out_at IS NULL OR date(co.checked_out_at)>?)""",
+                        (day.isoformat(), day.isoformat()),
+                    ).fetchone()[0]
+                    occupancy_values.append(count)
+                return [day.strftime("%a") for day in days], occupancy_values
+
+            if mode == "Bookings - 7 days":
+                rows = conn.execute(
+                    """SELECT substr(created_at,1,10) AS period,COUNT(*) AS total
+                       FROM bookings WHERE substr(created_at,1,10)>=?
+                         AND substr(created_at,1,10)<=? GROUP BY substr(created_at,1,10)""",
+                    (start_day, end_day),
+                ).fetchall()
+            elif mode == "Revenue - 30 days":
+                days = [
+                    current_day - timedelta(days=offset)
+                    for offset in range(29, -1, -1)
+                ]
+                start_day = days[0].isoformat()
+                rows = conn.execute(
+                    """SELECT substr(created_at,1,10) AS period,COALESCE(SUM(amount),0) AS total
+                       FROM payments WHERE status='Completed' AND substr(created_at,1,10)>=?
+                         AND substr(created_at,1,10)<=? GROUP BY substr(created_at,1,10)""",
+                    (start_day, end_day),
+                ).fetchall()
+            else:
+                rows = conn.execute(
+                    """SELECT substr(created_at,1,10) AS period,COALESCE(SUM(amount),0) AS total
+                       FROM payments WHERE status='Completed' AND substr(created_at,1,10)>=?
+                         AND substr(created_at,1,10)<=? GROUP BY substr(created_at,1,10)""",
+                    (start_day, end_day),
+                ).fetchall()
+            totals = {row["period"]: float(row["total"]) for row in rows}
+            label_format = "%d" if mode == "Revenue - 30 days" else "%a"
+            return [day.strftime(label_format) for day in days], [
+                totals.get(day.isoformat(), 0) for day in days
+            ]
 
         def draw_chart(_event=None):
             chart.delete("all")
+            labels = chart_state["labels"]
+            values = chart_state["values"]
+            if not labels or not any(values):
+                chart.create_text(
+                    max(chart.winfo_width(), 360) / 2, 80,
+                    text="No activity recorded for this period",
+                    fill=colors["muted"], font=("Segoe UI", 10),
+                )
+                return
             width = max(chart.winfo_width(), 360)
-            days = [datetime.now().date() - timedelta(days=offset) for offset in range(6, -1, -1)]
-            amounts = [daily_revenue.get(day.isoformat(), 0) for day in days]
-            max_amount = max(amounts) or 1
-            left, right, top, bottom = 22, width - 18, 12, 125
-            step = (right - left) / len(days)
+            left, right, top, bottom = 24, width - 18, 18, 128
+            step = (right - left) / len(values)
+            maximum = max(values) or 1
             chart.create_line(left, bottom, right, bottom, fill=colors["border"])
-            for index, (day, amount) in enumerate(zip(days, amounts)):
-                x = left + index * step + step * 0.22
-                bar_width = step * 0.56
-                bar_height = (bottom - top - 8) * amount / max_amount
-                chart.create_rectangle(x, bottom - bar_height, x + bar_width, bottom,
-                                       fill=colors["accent"], outline="")
-                chart.create_text(x + bar_width / 2, 142, text=day.strftime("%a"),
-                                  fill=colors["muted"], font=("Segoe UI", 8))
+            for index, (label, value) in enumerate(zip(labels, values)):
+                bar_width = max(3, step * 0.56)
+                x = left + index * step + (step - bar_width) / 2
+                bar_height = max(0, (bottom - top) * value / maximum)
+                if value:
+                    chart.create_rectangle(
+                        x, bottom - bar_height, x + bar_width, bottom,
+                        fill=colors["accent"], outline="",
+                    )
+                if len(labels) <= 10 or index % 5 == 0 or index == len(labels) - 1:
+                    chart.create_text(
+                        x + bar_width / 2, 146, text=label,
+                        fill=colors["muted"], font=("Segoe UI", 8),
+                    )
+
+        def update_chart(_event=None):
+            chart_state["mode"] = chart_mode.get()
+            chart_state["labels"], chart_state["values"] = chart_data(chart_mode.get())
+            draw_chart()
+
         chart.bind("<Configure>", draw_chart)
-        chart.after_idle(draw_chart)
+        chart_picker.bind("<<ComboboxSelected>>", update_chart)
+        chart.after_idle(update_chart)
 
         activity_panel = tk.Frame(middle, bg=colors["card"], width=310,
                                   highlightbackground=colors["border"], highlightthickness=1)
@@ -449,9 +616,9 @@ class HotelApp(tk.Tk):
                      font=("Segoe UI", 9)).pack(side="left")
             tk.Label(row, text=str(count), bg=colors["card"], fg=colors["accent"],
                      font=("Segoe UI", 11, "bold")).pack(side="right")
-        tk.Label(activity_panel, text="Monthly revenue",
+        tk.Label(activity_panel, text="Outstanding balance",
                  bg=colors["card"], fg=colors["muted"], font=("Segoe UI", 9)).pack(anchor="w", padx=14, pady=(9, 0))
-        tk.Label(activity_panel, text=f"{self.db.setting('currency')} {month_revenue:,.0f}",
+        tk.Label(activity_panel, text=f"{currency} {stats['outstanding']:,.0f}",
                  bg=colors["card"], fg=colors["text"], font=("Segoe UI", 15, "bold")).pack(anchor="w", padx=14, pady=(1, 10))
 
         rows = conn.execute(
@@ -461,8 +628,16 @@ class HotelApp(tk.Tk):
         ).fetchall()
         tk.Label(self.content, text="Recent bookings", font=("Segoe UI", 12, "bold"),
                  bg=colors["bg"], fg=colors["text"]).pack(anchor="w", padx=25, pady=(8, 0))
-        self.table(("booking_ref", "full_name", "room_number", "arrival_date", "departure_date", "status"),
-                   [tuple(r) for r in rows], 5)
+        if rows:
+            self.table(
+                ("booking_ref", "full_name", "room_number", "arrival_date", "departure_date", "status"),
+                [tuple(r) for r in rows], 4,
+            )
+        else:
+            tk.Label(
+                self.content, text="No bookings yet. Create a reservation to get started.",
+                font=("Segoe UI", 9), bg=colors["bg"], fg=colors["muted"],
+            ).pack(anchor="w", padx=26, pady=10)
 
     def rooms(self):
         self.clear()
@@ -628,6 +803,7 @@ class HotelApp(tk.Tk):
             preview.image = image
             preview.pack(padx=16, pady=16)
 
+        self.page_actions["add_room"] = add_room
         ttk.Button(toolbar, text="Add Room", command=add_room).pack(side="left", padx=(10,0))
         ttk.Button(toolbar, text="Add / Change Photo", command=set_room_photo).pack(side="left", padx=5)
         ttk.Button(toolbar, text="View Photo", command=view_room_photo).pack(side="left", padx=5)
@@ -697,6 +873,7 @@ class HotelApp(tk.Tk):
                 dialog.destroy()
                 refresh()
             ttk.Button(dialog, text="Save", command=save).grid(row=len(labels), column=0, columnspan=2, pady=10)
+        self.page_actions["register_guest"] = add_guest
         ttk.Button(self.content, text="Register Guest", command=add_guest).pack(anchor="w", padx=25, pady=(5,0))
         refresh()
 
@@ -789,6 +966,7 @@ class HotelApp(tk.Tk):
                 except (ValueError, sqlite3.IntegrityError) as exc:
                     messagebox.showerror("Cannot create booking", str(exc))
             ttk.Button(dialog, text="Confirm Reservation", command=save).pack(pady=10)
+        self.page_actions["new_booking"] = create_booking
         ttk.Button(toolbar, text="New Reservation", command=create_booking).pack(side="left")
         ttk.Button(toolbar, text="Refresh", command=refresh).pack(side="left", padx=5)
         refresh()
@@ -1021,6 +1199,7 @@ h1{{font-size:23px;margin:0 0 8px}} .muted{{color:#637386;line-height:1.55}}
                     messagebox.showerror("Payment failed", str(exc))
             ttk.Button(dialog, text="Record Payment", command=save).grid(row=3, column=0, columnspan=2, pady=10)
 
+        self.page_actions["record_payment"] = record_payment
         ttk.Button(toolbar, text="Record Payment", command=record_payment).pack(side="left")
         ttk.Button(toolbar, text="Print Selected Receipt", command=print_receipt).pack(side="left", padx=5)
         ttk.Button(toolbar, text="Refresh", command=refresh).pack(side="left", padx=5)

@@ -2,11 +2,12 @@
 
 Windows desktop hotel room, guest, reservation, reception, billing, housekeeping, reporting, and database backup application.
 
-The administrator can configure the business profile, contact and tax details, logo, operating hours, currency, and application theme in **Settings**. The dashboard summarizes occupancy, arrivals and departures, completed-payment revenue, and operational alerts. In **Payments**, select a payment and choose **Print Selected Receipt** to create a branded HTML receipt that can be printed or saved as PDF from a browser.
+The administrator can configure the business profile, contact and tax details, logo, operating hours, currency, and application theme in **Settings**. The dashboard uses saved room, booking, invoice, service-charge, and completed-payment records for its room counts, occupancy, arrivals and departures, revenue, and outstanding balances. Its trend selector shows 7- and 30-day revenue, six-month revenue, recent occupancy, or booking volume. Quick actions open common workflows, and the sidebar groups pages into collapsible sections. In **Payments**, select a payment and choose **Print Selected Receipt** to create a branded HTML receipt that can be printed or saved as PDF from a browser.
 
 ## Branding, room photos, and website access
 
 - Choose a logo in **Settings > Business profile**. The logo appears on the sign-in screen and navigation sidebar and is included on printed receipts.
+- The Windows executable and app window use the Derycode brand icon generated from `assets\DerycodeHotel.ico`.
 - Add a room photo while creating a room, or select an existing room and choose **Add / Change Photo**. Select **View Photo** to preview it. Room photos support PNG, JPEG, WebP, GIF, and BMP.
 - Choose **Website Admin** to save an admin dashboard URL and open it in your default browser. Sign-in remains on the website; the app does not store website passwords or synchronize booking data.
 - **Warm Luxury** is the default theme. Ocean, Forest, Sunset, and Slate remain available in **Settings > Operations & appearance**.

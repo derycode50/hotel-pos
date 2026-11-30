@@ -469,3 +469,67 @@ class Database:
     def setting(self, key):
         row = self.conn.execute("SELECT value FROM settings WHERE key=?", (key,)).fetchone()
         return row["value"] if row else ""
+
+    def dashboard_stats(self, today=None):
+        today = today or date.today().isoformat()
+        month_start = today[:8] + "01"
+        counts = self.conn.execute(
+            """SELECT COUNT(*) AS total,
+                      SUM(status='Occupied') AS occupied,
+                      SUM(status='Available') AS available,
+                      SUM(status='Reserved') AS reserved
+               FROM rooms"""
+        ).fetchone()
+        total_rooms = counts["total"] or 0
+        occupied = counts["occupied"] or 0
+        tax_rate = money(self.setting("tax_rate")) / money(100)
+        outstanding = money(0)
+        balances = self.conn.execute(
+            """SELECT b.rate,
+                      COALESCE((SELECT SUM(sc.amount) FROM service_charges sc
+                                WHERE sc.booking_id=b.id),0) AS services,
+                      (SELECT i.total FROM invoices i WHERE i.booking_id=b.id
+                       ORDER BY i.id DESC LIMIT 1) AS invoice_total,
+                      COALESCE((SELECT SUM(p.amount) FROM payments p
+                                WHERE p.booking_id=b.id AND p.status='Completed'),0) AS paid
+               FROM bookings b WHERE b.status!='Cancelled'"""
+        ).fetchall()
+        for booking in balances:
+            subtotal = money(booking["rate"]) + money(booking["services"])
+            total = money(booking["invoice_total"]) if booking["invoice_total"] is not None else \
+                money(subtotal + subtotal * tax_rate)
+            outstanding += max(money(0), total - money(booking["paid"]))
+
+        revenue = self.conn.execute(
+            """SELECT COALESCE(SUM(amount),0) FROM payments
+               WHERE status='Completed' AND substr(created_at,1,10)=?""",
+            (today,),
+        ).fetchone()[0]
+        month_revenue = self.conn.execute(
+            """SELECT COALESCE(SUM(amount),0) FROM payments
+               WHERE status='Completed' AND substr(created_at,1,10)>=?
+                 AND substr(created_at,1,10)<=?""",
+            (month_start, today),
+        ).fetchone()[0]
+        arrivals = self.conn.execute(
+            """SELECT COUNT(*) FROM bookings WHERE arrival_date=?
+               AND status IN ('Confirmed','Checked In')""",
+            (today,),
+        ).fetchone()[0]
+        departures = self.conn.execute(
+            """SELECT COUNT(*) FROM bookings WHERE departure_date=?
+               AND status IN ('Confirmed','Checked In')""",
+            (today,),
+        ).fetchone()[0]
+        return {
+            "total_rooms": total_rooms,
+            "occupied": occupied,
+            "available": counts["available"] or 0,
+            "reserved": counts["reserved"] or 0,
+            "occupancy": round(occupied * 100 / total_rooms) if total_rooms else 0,
+            "arrivals": arrivals,
+            "departures": departures,
+            "revenue_today": money(revenue),
+            "revenue_month": money(month_revenue),
+            "outstanding": outstanding,
+        }

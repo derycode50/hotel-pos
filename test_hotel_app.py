@@ -68,6 +68,60 @@ class HotelBusinessTests(unittest.TestCase):
         self.assertEqual(self.db.setting("logo_path"), "")
         self.assertEqual(self.db.setting("website_admin_url"), "")
 
+    def test_dashboard_stats_show_zero_activity_without_bookings(self):
+        stats = self.db.dashboard_stats("2026-04-14")
+
+        self.assertEqual(stats["total_rooms"], 1)
+        self.assertEqual(stats["available"], 1)
+        self.assertEqual(stats["occupied"], 0)
+        self.assertEqual(stats["reserved"], 0)
+        self.assertEqual(stats["occupancy"], 0)
+        self.assertEqual(stats["arrivals"], 0)
+        self.assertEqual(stats["departures"], 0)
+        self.assertEqual(stats["revenue_today"], 0)
+        self.assertEqual(stats["revenue_month"], 0)
+        self.assertEqual(stats["outstanding"], 0)
+
+    def test_dashboard_stats_use_room_booking_payment_and_tax_records(self):
+        today = "2026-04-14"
+        self.db.conn.execute("UPDATE settings SET value='10' WHERE key='tax_rate'")
+        self.db.conn.commit()
+        base_price = self.db.conn.execute(
+            "SELECT base_price FROM room_types WHERE id=?", (self.room_type_id,)
+        ).fetchone()["base_price"]
+        booking_id, _ = self.db.create_booking(
+            self.guest_id, self.room_type_id, self.room_id,
+            today, "2026-04-15", 0, 100, self.admin_id,
+        )
+        service_id = self.db.conn.execute(
+            "INSERT INTO services(name,price) VALUES ('Test service',5000)"
+        ).lastrowid
+        self.db.conn.execute(
+            """INSERT INTO service_charges(booking_id,service_id,quantity,amount,charged_at)
+               VALUES (?,?,1,5000,?)""",
+            (booking_id, service_id, today),
+        )
+        self.db.conn.commit()
+        self.db.record_payment(booking_id, self.admin_id, 200, "Cash")
+        self.db.conn.execute(
+            "UPDATE payments SET created_at=? WHERE booking_id=?",
+            (today + "T12:00:00", booking_id),
+        )
+        self.db.conn.commit()
+        self.db.check_in(booking_id, self.room_id, self.admin_id)
+        self.db.conn.commit()
+
+        stats = self.db.dashboard_stats(today)
+        taxable_total = (base_price + 5000) * 1.1
+
+        self.assertEqual(stats["occupied"], 1)
+        self.assertEqual(stats["reserved"], 0)
+        self.assertEqual(stats["occupancy"], 100)
+        self.assertEqual(stats["arrivals"], 1)
+        self.assertEqual(stats["revenue_today"], 300)
+        self.assertEqual(stats["revenue_month"], 300)
+        self.assertEqual(stats["outstanding"], round(taxable_total - 300, 2))
+
     def test_warm_luxury_upgrade_only_migrates_the_previous_default_once(self):
         self.db.conn.execute("UPDATE settings SET value='Ocean' WHERE key='theme'")
         self.db.conn.execute("DELETE FROM settings WHERE key='warm_luxury_theme_migration'")

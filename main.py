@@ -1,9 +1,15 @@
 import os
 import csv
+import html
 import sqlite3
 import tkinter as tk
 from tkinter import ttk, messagebox, filedialog
-from datetime import datetime
+from datetime import datetime, timedelta
+from pathlib import Path
+from urllib.parse import urlparse
+import webbrowser
+
+from PIL import Image, ImageTk
 
 from hotel_app import Database, APP_DIR, money
 
@@ -12,25 +18,138 @@ class HotelApp(tk.Tk):
     def __init__(self):
         super().__init__()
         self.title("Derycode Hotel Management")
-        self.geometry("1180x720")
-        self.minsize(900, 600)
+        self.geometry("1220x780")
+        self.minsize(980, 640)
         self.db = Database()
         self.user = None
         self.configure(bg="#edf2f7")
         self.login()
 
+    def colors(self):
+        palettes = {
+            "Ocean": {
+                "bg": "#edf2f7", "card": "#ffffff", "text": "#17324d",
+                "muted": "#66788a", "primary": "#17324d", "accent": "#138a91",
+                "border": "#d9e2ec",
+            },
+            "Forest": {
+                "bg": "#edf4ef", "card": "#ffffff", "text": "#214536",
+                "muted": "#66786d", "primary": "#214536", "accent": "#488b63",
+                "border": "#d5e3d8",
+            },
+            "Sunset": {
+                "bg": "#f8f1ec", "card": "#ffffff", "text": "#573a35",
+                "muted": "#88736c", "primary": "#573a35", "accent": "#d27a49",
+                "border": "#eadbd2",
+            },
+            "Slate": {
+                "bg": "#edf0f3", "card": "#ffffff", "text": "#303c4a",
+                "muted": "#6d7885", "primary": "#303c4a", "accent": "#547da5",
+                "border": "#d8dee5",
+            },
+            "Warm Luxury": {
+                "bg": "#f5f1e8", "card": "#fffdf7", "text": "#26352d",
+                "muted": "#756f64", "primary": "#1f382f", "accent": "#8e6d3c",
+                "border": "#e1d8c8",
+            },
+        }
+        return palettes.get(self.db.setting("theme"), palettes["Warm Luxury"])
+
+    @staticmethod
+    def normalize_website_url(value):
+        value = value.strip()
+        if not value:
+            raise ValueError("Enter the website admin dashboard address.")
+        if "://" not in value:
+            value = "https://" + value
+        parsed = urlparse(value)
+        if parsed.scheme not in ("http", "https") or not parsed.netloc:
+            raise ValueError("Enter a valid website address beginning with http:// or https://.")
+        if parsed.username or parsed.password:
+            raise ValueError("Do not include a username or password in the website address.")
+        return value
+
+    def load_image(self, path, size):
+        try:
+            with Image.open(path) as image:
+                image.thumbnail(size, Image.Resampling.LANCZOS)
+                return ImageTk.PhotoImage(image.convert("RGBA"), master=self)
+        except (OSError, Image.DecompressionBombError) as exc:
+            messagebox.showwarning("Image unavailable", f"Could not load the selected image:\n{exc}")
+            return None
+
+    @staticmethod
+    def validate_image(path):
+        try:
+            with Image.open(path) as image:
+                image.verify()
+        except (OSError, Image.DecompressionBombError) as exc:
+            raise ValueError(f"Choose a valid image file.\n{exc}") from exc
+
+    def configure_styles(self, colors):
+        style = ttk.Style(self)
+        style.theme_use("clam")
+        style.configure("TFrame", background=colors["bg"])
+        style.configure("TLabel", background=colors["bg"], foreground=colors["text"],
+                        font=("Segoe UI", 9))
+        style.configure("TButton", background=colors["card"], foreground=colors["text"],
+                        padding=(12, 8), font=("Segoe UI", 9))
+        style.map("TButton", background=[("active", colors["border"])],
+                  foreground=[("disabled", colors["muted"])])
+        style.configure("Primary.TButton", background=colors["accent"], foreground="white",
+                        padding=(14, 9), font=("Segoe UI", 10, "bold"))
+        style.map("Primary.TButton", background=[("active", colors["primary"])],
+                  foreground=[("active", "white")])
+        style.configure("TEntry", padding=7, fieldbackground=colors["card"],
+                        foreground=colors["text"])
+        style.configure("TCombobox", padding=6, fieldbackground=colors["card"],
+                        foreground=colors["text"])
+        style.configure("Treeview", rowheight=32, font=("Segoe UI", 9),
+                        background=colors["card"], fieldbackground=colors["card"],
+                        foreground=colors["text"])
+        style.map("Treeview", background=[("selected", colors["accent"])],
+                  foreground=[("selected", "white")])
+        style.configure("Treeview.Heading", font=("Segoe UI", 9, "bold"),
+                        background=colors["bg"], foreground=colors["text"], padding=(8, 8))
+        style.map("Treeview.Heading", background=[("active", colors["border"])])
+        style.configure("TNotebook", background=colors["bg"], borderwidth=0)
+        style.configure("TNotebook.Tab", padding=(14, 8), font=("Segoe UI", 9))
+        style.map("TNotebook.Tab", background=[("selected", colors["card"])])
+
     def login(self):
         for child in self.winfo_children():
             child.destroy()
-        frame = ttk.Frame(self, padding=35)
+        colors = self.colors()
+        self.configure(bg=colors["bg"])
+        self.configure_styles(colors)
+        frame = tk.Frame(self, bg=colors["card"], highlightbackground=colors["border"],
+                         highlightthickness=1, padx=38, pady=32)
         frame.place(relx=.5, rely=.5, anchor="center")
-        ttk.Label(frame, text="Derycode Hotel", font=("Segoe UI", 24, "bold")).grid(row=0, column=0, columnspan=2, pady=(0, 20))
-        ttk.Label(frame, text="Username").grid(row=1, column=0, sticky="w")
-        username = ttk.Entry(frame, width=28)
-        username.grid(row=1, column=1, pady=5)
-        ttk.Label(frame, text="Password").grid(row=2, column=0, sticky="w")
-        password = ttk.Entry(frame, width=28, show="*")
-        password.grid(row=2, column=1, pady=5)
+        self.logo_image = None
+        logo_path = self.db.setting("logo_path")
+        if logo_path and os.path.isfile(logo_path):
+            self.logo_image = self.load_image(logo_path, (76, 76))
+        brand = tk.Frame(frame, bg=colors["card"])
+        brand.grid(row=0, column=0, columnspan=2, sticky="w", pady=(0, 15))
+        if self.logo_image:
+            tk.Label(brand, image=self.logo_image, bg=colors["card"]).pack(side="left", padx=(0, 12))
+        tk.Label(brand, text="Welcome back", font=("Segoe UI", 23, "bold"),
+                 bg=colors["card"], fg=colors["text"]).pack(side="left")
+        tk.Frame(frame, bg=colors["accent"], height=4).grid(
+            row=1, column=0, columnspan=2, sticky="ew", pady=(0, 18)
+        )
+        tk.Label(frame, text=self.db.setting("hotel_name"),
+                 font=("Segoe UI", 10), bg=colors["card"], fg=colors["muted"]).grid(
+                     row=2, column=0, columnspan=2, sticky="w", pady=(3, 20)
+                 )
+        tk.Label(frame, text="USERNAME", font=("Segoe UI", 8, "bold"),
+                 bg=colors["card"], fg=colors["muted"]).grid(row=3, column=0, columnspan=2, sticky="w")
+        username = ttk.Entry(frame, width=34)
+        username.grid(row=4, column=0, columnspan=2, sticky="ew", pady=(5, 14))
+        tk.Label(frame, text="PASSWORD", font=("Segoe UI", 8, "bold"),
+                 bg=colors["card"], fg=colors["muted"]).grid(row=5, column=0, columnspan=2, sticky="w")
+        password = ttk.Entry(frame, width=34, show="*")
+        password.grid(row=6, column=0, columnspan=2, sticky="ew", pady=(5, 4))
         username.focus()
 
         def authenticate(_event=None):
@@ -46,19 +165,34 @@ class HotelApp(tk.Tk):
             self.db.log(row["id"], "LOGIN", "Successful login")
             self.build_shell()
 
-        ttk.Button(frame, text="Sign in", command=authenticate).grid(row=3, column=0, columnspan=2, pady=15)
+        ttk.Button(frame, text="Sign in", style="Primary.TButton",
+                   command=authenticate).grid(row=7, column=0, columnspan=2, sticky="ew", pady=(18, 0))
         password.bind("<Return>", authenticate)
 
     def build_shell(self):
         for child in self.winfo_children():
             child.destroy()
+        colors = self.colors()
+        self.configure(bg=colors["bg"])
+        self.configure_styles(colors)
         self.columnconfigure(1, weight=1)
         self.rowconfigure(0, weight=1)
-        nav = tk.Frame(self, bg="#17324d", width=220)
+        nav = tk.Frame(self, bg=colors["primary"], width=238)
         nav.grid(row=0, column=0, sticky="nsew")
         nav.grid_propagate(False)
-        tk.Label(nav, text=self.db.setting("hotel_name"), fg="white", bg="#17324d",
-                 font=("Segoe UI", 16, "bold"), pady=18).pack(fill="x")
+        brand = tk.Frame(nav, bg=colors["primary"])
+        brand.pack(fill="x", padx=18, pady=(22, 2))
+        logo_path = self.db.setting("logo_path")
+        self.logo_image = self.load_image(logo_path, (50, 50)) if logo_path and os.path.isfile(logo_path) else None
+        if self.logo_image:
+            tk.Label(brand, image=self.logo_image, bg=colors["primary"]).pack(side="left", padx=(0, 10))
+        tk.Label(brand, text=self.db.setting("hotel_name"), fg="white", bg=colors["primary"],
+                 font=("Segoe UI", 14, "bold"), wraplength=145 if self.logo_image else 200,
+                 justify="left").pack(side="left", fill="x", expand=True)
+        tk.Label(nav, text="HOTEL OPERATIONS", fg="#b9c9d8", bg=colors["primary"],
+                 font=("Segoe UI", 8, "bold")).pack(anchor="w", padx=21, pady=(0, 22))
+        tk.Label(nav, text="WORKSPACE", fg="#b9c9d8", bg=colors["primary"],
+                 font=("Segoe UI", 8, "bold")).pack(anchor="w", padx=20, pady=(0, 8))
         buttons = [
             ("Dashboard", self.dashboard),
             ("Rooms", self.rooms),
@@ -71,6 +205,7 @@ class HotelApp(tk.Tk):
             ("Maintenance", self.maintenance),
             ("Reports", self.reports),
             ("Users", self.users),
+            ("Website Admin", self.website_admin),
             ("Settings", self.settings),
             ("Database Backup", self.backup_view),
         ]
@@ -80,28 +215,94 @@ class HotelApp(tk.Tk):
             "Receptionist": {"Dashboard", "Rooms", "Guests", "Bookings", "Check-in", "Check-out", "Payments", "Reports", "Housekeeping", "Maintenance"},
             "Cashier": {"Dashboard", "Guests", "Payments", "Reports", "Database Backup"},
         }
+        self.nav_buttons = {}
         for text, command in buttons:
             if role in allowed and text not in allowed[role]:
                 continue
-            tk.Button(nav, text=text, anchor="w", padx=18, pady=9, bd=0, fg="white",
-                      bg="#17324d", activebackground="#275b86", activeforeground="white",
-                      font=("Segoe UI", 10), command=command).pack(fill="x")
-        tk.Button(nav, text="Logout", anchor="w", padx=18, pady=9, bd=0, fg="#ffd2d2",
-                  bg="#17324d", command=self.logout).pack(side="bottom", fill="x", pady=10)
+            button = tk.Button(
+                nav, text=text, anchor="w", padx=18, pady=9, bd=0, fg="white",
+                bg=colors["primary"], activebackground=colors["accent"],
+                activeforeground="white", font=("Segoe UI", 10), cursor="hand2",
+                command=lambda label=text, action=command: self.show_page(label, action),
+            )
+            button.pack(fill="x", padx=10, pady=2)
+            self.nav_buttons[text] = button
 
-        content = tk.Frame(self, bg="#edf2f7")
-        content.grid(row=0, column=1, sticky="nsew")
+        account = tk.Frame(nav, bg=colors["primary"])
+        account.pack(side="bottom", fill="x", padx=18, pady=16)
+        tk.Frame(account, bg=colors["border"], height=1).pack(fill="x", pady=(0, 12))
+        tk.Label(account, text=self.user["full_name"], fg="white", bg=colors["primary"],
+                 font=("Segoe UI", 10, "bold"), anchor="w").pack(fill="x")
+        tk.Label(account, text=role, fg="#b9c9d8", bg=colors["primary"],
+                 font=("Segoe UI", 9), anchor="w").pack(fill="x", pady=(2, 8))
+        tk.Button(account, text="Sign out", anchor="w", padx=0, pady=6, bd=0,
+                  fg="#ffd2d2", bg=colors["primary"], activebackground=colors["primary"],
+                  activeforeground="white", font=("Segoe UI", 9), cursor="hand2",
+                  command=self.logout).pack(fill="x")
+
+        main = tk.Frame(self, bg=colors["bg"])
+        main.grid(row=0, column=1, sticky="nsew")
+        main.rowconfigure(1, weight=1)
+        main.columnconfigure(0, weight=1)
+        topbar = tk.Frame(main, bg=colors["card"], height=58)
+        topbar.grid(row=0, column=0, sticky="ew")
+        topbar.grid_propagate(False)
+        tk.Label(topbar, text="Front desk & operations", bg=colors["card"],
+                 fg=colors["text"], font=("Segoe UI", 10, "bold")).pack(
+                     side="left", padx=26
+                 )
+        tk.Label(topbar, text=datetime.now().strftime("%a, %d %b %Y"),
+                 bg=colors["card"], fg=colors["muted"],
+                 font=("Segoe UI", 9)).pack(side="right", padx=26)
+        content = tk.Frame(main, bg=colors["bg"])
+        content.grid(row=1, column=0, sticky="nsew")
         content.rowconfigure(0, weight=1)
         content.columnconfigure(0, weight=1)
         self.content = content
-        self.dashboard()
+        self.show_page("Dashboard", self.dashboard)
+
+    def show_page(self, label, command):
+        colors = self.colors()
+        for name, button in self.nav_buttons.items():
+            button.configure(bg=colors["accent"] if name == label else colors["primary"])
+        command()
+
+    def create_treeview(self, parent, columns, height=None, padx=0, pady=0):
+        frame = ttk.Frame(parent)
+        frame.pack(fill="both", expand=True, padx=padx, pady=pady)
+        options = {"columns": columns, "show": "headings"}
+        if height is not None:
+            options["height"] = height
+        tree = ttk.Treeview(frame, **options)
+        vsb = ttk.Scrollbar(frame, orient="vertical", command=tree.yview)
+        hsb = ttk.Scrollbar(frame, orient="horizontal", command=tree.xview)
+        tree.configure(yscrollcommand=vsb.set, xscrollcommand=hsb.set)
+        tree.grid(row=0, column=0, sticky="nsew")
+        vsb.grid(row=0, column=1, sticky="ns")
+        hsb.grid(row=1, column=0, sticky="ew")
+        frame.rowconfigure(0, weight=1)
+        frame.columnconfigure(0, weight=1)
+        colors = self.colors()
+        tree.tag_configure("odd", background=colors["card"])
+        tree.tag_configure("even", background=colors["bg"])
+        return tree
+
+    @staticmethod
+    def insert_table_rows(tree, rows):
+        for index, row in enumerate(rows):
+            tag = "even" if index % 2 else "odd"
+            tree.insert("", "end", values=tuple(row), tags=(tag,))
 
     def clear(self):
         for child in self.content.winfo_children():
             child.destroy()
 
-    def title(self, text):
-        ttk.Label(self.content, text=text, font=("Segoe UI", 20, "bold")).pack(anchor="w", padx=25, pady=(20, 10))
+    def page_title(self, text):
+        colors = self.colors()
+        heading = tk.Frame(self.content, bg=colors["bg"])
+        heading.pack(fill="x", padx=26, pady=(20, 10))
+        tk.Label(heading, text=text, font=("Segoe UI", 21, "bold"),
+                 bg=colors["bg"], fg=colors["text"]).pack(anchor="w")
 
     def logout(self):
         self.db.log(self.user["id"], "LOGOUT", "Successful logout")
@@ -109,85 +310,198 @@ class HotelApp(tk.Tk):
         self.login()
 
     def table(self, columns, rows, height=14):
-        frame = ttk.Frame(self.content)
-        frame.pack(fill="both", expand=True, padx=25, pady=10)
-        tree = ttk.Treeview(frame, columns=columns, show="headings", height=height)
+        tree = self.create_treeview(self.content, columns, height=height, padx=25, pady=10)
         for col in columns:
             tree.heading(col, text=col.replace("_", " ").title())
             tree.column(col, width=max(100, 150 if len(col) > 12 else 100), anchor="w")
-        vsb = ttk.Scrollbar(frame, orient="vertical", command=tree.yview)
-        tree.configure(yscrollcommand=vsb.set)
-        tree.grid(row=0, column=0, sticky="nsew")
-        vsb.grid(row=0, column=1, sticky="ns")
-        frame.rowconfigure(0, weight=1)
-        frame.columnconfigure(0, weight=1)
-        for row in rows:
-            tree.insert("", "end", values=row)
+        self.insert_table_rows(tree, rows)
         return tree
 
     def dashboard(self):
         self.clear()
-        self.title("Dashboard")
-        cards = ttk.Frame(self.content)
-        cards.pack(fill="x", padx=20)
+        colors = self.colors()
         conn = self.db.conn
         today = datetime.now().date().isoformat()
-        values = [
-            ("Total Rooms", conn.execute("SELECT COUNT(*) FROM rooms").fetchone()[0]),
-            ("Available", conn.execute("SELECT COUNT(*) FROM rooms WHERE status='Available'").fetchone()[0]),
-            ("Occupied", conn.execute("SELECT COUNT(*) FROM rooms WHERE status='Occupied'").fetchone()[0]),
-            ("Reserved", conn.execute("SELECT COUNT(*) FROM rooms WHERE status='Reserved'").fetchone()[0]),
-            ("Maintenance", conn.execute("SELECT COUNT(*) FROM rooms WHERE status='Under Maintenance'").fetchone()[0]),
-            ("Today's Check-ins", conn.execute(
-                "SELECT COUNT(*) FROM bookings WHERE status='Confirmed' AND arrival_date=?", (today,)
-            ).fetchone()[0]),
+        total_rooms = conn.execute("SELECT COUNT(*) FROM rooms").fetchone()[0]
+        occupied = conn.execute("SELECT COUNT(*) FROM rooms WHERE status='Occupied'").fetchone()[0]
+        available = conn.execute("SELECT COUNT(*) FROM rooms WHERE status='Available'").fetchone()[0]
+        occupancy = round(occupied * 100 / total_rooms) if total_rooms else 0
+        arrivals = conn.execute(
+            """SELECT COUNT(*) FROM bookings WHERE arrival_date=? AND status IN ('Confirmed','Checked In')""",
+            (today,),
+        ).fetchone()[0]
+        departures = conn.execute(
+            """SELECT COUNT(*) FROM bookings WHERE departure_date=? AND status IN ('Confirmed','Checked In')""",
+            (today,),
+        ).fetchone()[0]
+        revenue = conn.execute(
+            """SELECT COALESCE(SUM(amount),0) FROM payments
+               WHERE status='Completed' AND substr(created_at,1,10)=?""",
+            (today,),
+        ).fetchone()[0]
+        month_start = today[:8] + "01"
+        month_revenue = conn.execute(
+            """SELECT COALESCE(SUM(amount),0) FROM payments
+               WHERE status='Completed' AND substr(created_at,1,10)>=? AND substr(created_at,1,10)<=?""",
+            (month_start, today),
+        ).fetchone()[0]
+        maintenance = conn.execute(
+            "SELECT COUNT(*) FROM maintenance_requests WHERE status='Open'"
+        ).fetchone()[0]
+        dirty_rooms = conn.execute(
+            "SELECT COUNT(*) FROM rooms WHERE cleaning_status='Dirty' OR status='Dirty'"
+        ).fetchone()[0]
+
+        header = tk.Frame(self.content, bg=colors["bg"])
+        header.pack(fill="x", padx=25, pady=(20, 10))
+        tk.Label(header, text="Dashboard", font=("Segoe UI", 22, "bold"),
+                 bg=colors["bg"], fg=colors["text"]).pack(side="left")
+        tk.Label(header, text=datetime.now().strftime("%A, %d %B %Y"),
+                 font=("Segoe UI", 10), bg=colors["bg"], fg=colors["muted"]).pack(side="right", pady=10)
+        tk.Label(self.content, text=self.db.setting("hotel_name"),
+                 font=("Segoe UI", 11), bg=colors["bg"], fg=colors["muted"]).pack(anchor="w", padx=27)
+
+        missing_profile = [
+            label for key, label in (
+                ("business_legal_name", "legal business name"),
+                ("hotel_phone", "telephone"),
+                ("hotel_email", "email"),
+            ) if not self.db.setting(key).strip()
         ]
-        for i, (label, value) in enumerate(values):
-            card = tk.Frame(cards, bg="white", highlightbackground="#d9e2ec", highlightthickness=1)
-            card.grid(row=i//3, column=i%3, padx=8, pady=8, sticky="nsew")
-            cards.columnconfigure(i%3, weight=1)
-            tk.Label(card, text=str(value), font=("Segoe UI", 22, "bold"), bg="white", fg="#17324d").pack(pady=(12, 2))
-            tk.Label(card, text=label, font=("Segoe UI", 10), bg="white", fg="#5b6770").pack(pady=(0, 12))
+        if missing_profile and self.user["role"] == "Administrator":
+            setup = tk.Frame(self.content, bg="#fff5df", highlightbackground="#f0d59a", highlightthickness=1)
+            setup.pack(fill="x", padx=25, pady=(10, 2))
+            tk.Label(setup, text="Complete your business profile",
+                     bg="#fff5df", fg="#6f5011", font=("Segoe UI", 10, "bold")).pack(side="left", padx=12, pady=10)
+            tk.Label(setup, text="Add " + ", ".join(missing_profile),
+                     bg="#fff5df", fg="#6f5011", font=("Segoe UI", 9)).pack(side="left")
+            ttk.Button(setup, text="Set up profile", command=self.settings).pack(side="right", padx=10, pady=5)
+
+        cards = tk.Frame(self.content, bg=colors["bg"])
+        cards.pack(fill="x", padx=20, pady=(8, 2))
+        values = [
+            ("Occupancy", f"{occupancy}%", f"{occupied} of {total_rooms} rooms"),
+            ("Available rooms", available, "Ready to assign"),
+            ("Today's arrivals", arrivals, "Expected check-ins"),
+            ("Today's departures", departures, "Expected check-outs"),
+            ("Revenue today", f"{self.db.setting('currency')} {revenue:,.0f}", "Completed payments"),
+            ("Revenue this month", f"{self.db.setting('currency')} {month_revenue:,.0f}", "Month to date"),
+        ]
+        for i, (label, value, note) in enumerate(values):
+            card = tk.Frame(cards, bg=colors["card"], highlightbackground=colors["border"], highlightthickness=1)
+            card.grid(row=i // 3, column=i % 3, padx=7, pady=7, sticky="nsew")
+            cards.columnconfigure(i % 3, weight=1, uniform="dashboard_cards")
+            tk.Frame(card, bg=colors["accent"], height=4).pack(fill="x")
+            tk.Label(card, text=label, font=("Segoe UI", 9, "bold"),
+                     bg=colors["card"], fg=colors["muted"]).pack(anchor="w", padx=13, pady=(10, 0))
+            tk.Label(card, text=str(value), font=("Segoe UI", 19, "bold"),
+                     bg=colors["card"], fg=colors["text"]).pack(anchor="w", padx=13, pady=(2, 0))
+            tk.Label(card, text=note, font=("Segoe UI", 8),
+                     bg=colors["card"], fg=colors["muted"]).pack(anchor="w", padx=13, pady=(0, 10))
+
+        middle = tk.Frame(self.content, bg=colors["bg"])
+        middle.pack(fill="x", padx=25, pady=(8, 4))
+        trend_panel = tk.Frame(middle, bg=colors["card"], highlightbackground=colors["border"], highlightthickness=1)
+        trend_panel.pack(side="left", fill="both", expand=True, padx=(0, 8))
+        tk.Label(trend_panel, text="Revenue - last 7 days", font=("Segoe UI", 11, "bold"),
+                 bg=colors["card"], fg=colors["text"]).pack(anchor="w", padx=14, pady=(10, 3))
+        chart = tk.Canvas(trend_panel, height=155, bg=colors["card"], highlightthickness=0)
+        chart.pack(fill="x", padx=10, pady=(0, 8))
+        start_day = (datetime.now().date() - timedelta(days=6)).isoformat()
+        daily_rows = conn.execute(
+            """SELECT substr(created_at,1,10) AS day,COALESCE(SUM(amount),0) AS total
+               FROM payments WHERE status='Completed' AND substr(created_at,1,10)>=?
+               GROUP BY substr(created_at,1,10)""",
+            (start_day,),
+        ).fetchall()
+        daily_revenue = {row["day"]: float(row["total"]) for row in daily_rows}
+
+        def draw_chart(_event=None):
+            chart.delete("all")
+            width = max(chart.winfo_width(), 360)
+            days = [datetime.now().date() - timedelta(days=offset) for offset in range(6, -1, -1)]
+            amounts = [daily_revenue.get(day.isoformat(), 0) for day in days]
+            max_amount = max(amounts) or 1
+            left, right, top, bottom = 22, width - 18, 12, 125
+            step = (right - left) / len(days)
+            chart.create_line(left, bottom, right, bottom, fill=colors["border"])
+            for index, (day, amount) in enumerate(zip(days, amounts)):
+                x = left + index * step + step * 0.22
+                bar_width = step * 0.56
+                bar_height = (bottom - top - 8) * amount / max_amount
+                chart.create_rectangle(x, bottom - bar_height, x + bar_width, bottom,
+                                       fill=colors["accent"], outline="")
+                chart.create_text(x + bar_width / 2, 142, text=day.strftime("%a"),
+                                  fill=colors["muted"], font=("Segoe UI", 8))
+        chart.bind("<Configure>", draw_chart)
+        chart.after_idle(draw_chart)
+
+        activity_panel = tk.Frame(middle, bg=colors["card"], width=310,
+                                  highlightbackground=colors["border"], highlightthickness=1)
+        activity_panel.pack(side="right", fill="both")
+        activity_panel.pack_propagate(False)
+        tk.Label(activity_panel, text="Operations", font=("Segoe UI", 11, "bold"),
+                 bg=colors["card"], fg=colors["text"]).pack(anchor="w", padx=14, pady=(10, 8))
+        for label, count in (("Rooms needing cleaning", dirty_rooms), ("Open maintenance requests", maintenance)):
+            row = tk.Frame(activity_panel, bg=colors["card"])
+            row.pack(fill="x", padx=14, pady=5)
+            tk.Label(row, text=label, bg=colors["card"], fg=colors["muted"],
+                     font=("Segoe UI", 9)).pack(side="left")
+            tk.Label(row, text=str(count), bg=colors["card"], fg=colors["accent"],
+                     font=("Segoe UI", 11, "bold")).pack(side="right")
+        tk.Label(activity_panel, text="Monthly revenue",
+                 bg=colors["card"], fg=colors["muted"], font=("Segoe UI", 9)).pack(anchor="w", padx=14, pady=(9, 0))
+        tk.Label(activity_panel, text=f"{self.db.setting('currency')} {month_revenue:,.0f}",
+                 bg=colors["card"], fg=colors["text"], font=("Segoe UI", 15, "bold")).pack(anchor="w", padx=14, pady=(1, 10))
+
         rows = conn.execute(
             """SELECT b.booking_ref,g.full_name,r.room_number,b.arrival_date,b.departure_date,b.status
                FROM bookings b JOIN guests g ON g.id=b.guest_id LEFT JOIN rooms r ON r.id=b.room_id
                ORDER BY b.id DESC LIMIT 12"""
         ).fetchall()
-        ttk.Label(self.content, text="Recent bookings", font=("Segoe UI", 12, "bold")).pack(anchor="w", padx=25, pady=(12, 0))
+        tk.Label(self.content, text="Recent bookings", font=("Segoe UI", 12, "bold"),
+                 bg=colors["bg"], fg=colors["text"]).pack(anchor="w", padx=25, pady=(8, 0))
         self.table(("booking_ref", "full_name", "room_number", "arrival_date", "departure_date", "status"),
-                   [tuple(r) for r in rows], 8)
+                   [tuple(r) for r in rows], 5)
 
     def rooms(self):
         self.clear()
-        self.title("Room Management")
+        self.page_title("Room Management")
         toolbar = ttk.Frame(self.content)
         toolbar.pack(fill="x", padx=25)
         status_filter = tk.StringVar(value="All")
         ttk.Label(toolbar, text="Status").pack(side="left")
         ttk.Combobox(toolbar, textvariable=status_filter, values=["All", "Available", "Reserved", "Occupied", "Dirty", "Cleaning", "Under Maintenance", "Out of Service"], width=20,
                      state="readonly").pack(side="left", padx=5)
+        table = None
 
         def refresh():
+            nonlocal table
             if status_filter.get() == "All":
                 rows = self.db.conn.execute(
-                    "SELECT r.room_number,rt.name,r.status,r.cleaning_status,r.description "
+                    "SELECT r.room_number,rt.name,r.status,r.cleaning_status,r.photo_path,r.description "
                     "FROM rooms r JOIN room_types rt ON rt.id=r.room_type_id ORDER BY r.room_number"
                 ).fetchall()
             else:
                 rows = self.db.conn.execute(
-                    "SELECT r.room_number,rt.name,r.status,r.cleaning_status,r.description "
+                    "SELECT r.room_number,rt.name,r.status,r.cleaning_status,r.photo_path,r.description "
                     "FROM rooms r JOIN room_types rt ON rt.id=r.room_type_id WHERE r.status=? ORDER BY r.room_number",
                     (status_filter.get(),),
                 ).fetchall()
             for child in table_frame.winfo_children():
                 child.destroy()
-            table = ttk.Treeview(table_frame, columns=("number","type","status","cleaning","description"), show="headings")
-            for col in ("number","type","status","cleaning","description"):
-                table.heading(col, text=col.title())
-                table.column(col, width=180)
-            table.pack(fill="both", expand=True)
-            for row in rows:
-                table.insert("", "end", values=tuple(row))
+            table = self.create_treeview(
+                table_frame, ("number","type","status","cleaning","photo","description")
+            )
+            for col in ("number","type","status","cleaning","photo","description"):
+                table.heading(col, text="Photo" if col == "photo" else col.title())
+                table.column(col, width=110 if col == "photo" else 180)
+            display_rows = [
+                (row["room_number"], row["name"], row["status"], row["cleaning_status"],
+                 "Added" if row["photo_path"] else "None", row["description"] or "")
+                for row in rows
+            ]
+            self.insert_table_rows(table, display_rows)
         table_frame = ttk.Frame(self.content)
         table_frame.pack(fill="both", expand=True, padx=25, pady=10)
 
@@ -210,6 +524,29 @@ class HotelApp(tk.Tk):
             combo.grid(row=2, column=1, padx=10, pady=8)
             if types:
                 combo.current(0)
+            photo_path = tk.StringVar()
+
+            def choose_photo():
+                path = filedialog.askopenfilename(
+                    title="Choose room photo",
+                    filetypes=[("Image files", "*.png *.jpg *.jpeg *.webp *.gif *.bmp")],
+                )
+                if path:
+                    try:
+                        self.validate_image(path)
+                    except ValueError as exc:
+                        messagebox.showerror("Invalid room photo", str(exc))
+                        return
+                    photo_path.set(path)
+
+            ttk.Label(dialog, text="Room photo").grid(row=3, column=0, padx=10, pady=8, sticky="w")
+            ttk.Entry(dialog, textvariable=photo_path, width=27, state="readonly").grid(
+                row=3, column=1, padx=(10, 4), pady=8, sticky="ew"
+            )
+            ttk.Button(dialog, text="Browse", command=choose_photo).grid(
+                row=3, column=2, padx=(0, 10), pady=8
+            )
+
             def save():
                 number = fields["number"].get().strip()
                 if not number or not type_var.get():
@@ -218,9 +555,10 @@ class HotelApp(tk.Tk):
                 try:
                     type_id = int(type_var.get().split(" - ", 1)[0])
                     self.db.conn.execute(
-                        "INSERT INTO rooms(room_number,room_type_id,status,description,cleaning_status) "
-                        "VALUES (?,?,?,?,'Ready')",
-                        (number, type_id, "Available", fields["description"].get().strip()),
+                        "INSERT INTO rooms(room_number,room_type_id,status,description,cleaning_status,photo_path) "
+                        "VALUES (?,?,?,?,'Ready',?)",
+                        (number, type_id, "Available", fields["description"].get().strip(),
+                         photo_path.get().strip() or None),
                     )
                     self.db.conn.commit()
                     self.db.log(self.user["id"], "CREATE_ROOM", number)
@@ -228,15 +566,77 @@ class HotelApp(tk.Tk):
                     refresh()
                 except sqlite3.IntegrityError:
                     messagebox.showerror("Duplicate", "That room number already exists.")
-            ttk.Button(dialog, text="Save", command=save).grid(row=3, column=0, columnspan=2, pady=12)
+            ttk.Button(dialog, text="Save", style="Primary.TButton", command=save).grid(
+                row=4, column=0, columnspan=3, pady=12
+            )
+
+        def selected_room_number():
+            if not table or not table.selection():
+                messagebox.showwarning("Select a room", "Select a room first.")
+                return None
+            return table.item(table.selection()[0], "values")[0]
+
+        def set_room_photo():
+            room_number = selected_room_number()
+            if not room_number:
+                return
+            path = filedialog.askopenfilename(
+                title=f"Choose photo for room {room_number}",
+                filetypes=[("Image files", "*.png *.jpg *.jpeg *.webp *.gif *.bmp")],
+            )
+            if not path:
+                return
+            try:
+                self.validate_image(path)
+                self.db.conn.execute(
+                    "UPDATE rooms SET photo_path=? WHERE room_number=?", (path, room_number)
+                )
+                self.db.conn.commit()
+            except (ValueError, sqlite3.Error) as exc:
+                self.db.conn.rollback()
+                messagebox.showerror("Room photo could not be saved", str(exc))
+                return
+            try:
+                self.db.log(self.user["id"], "UPDATE_ROOM_PHOTO", room_number)
+            except sqlite3.Error as exc:
+                messagebox.showerror("Photo saved, audit log failed", str(exc))
+            refresh()
+
+        def view_room_photo():
+            room_number = selected_room_number()
+            if not room_number:
+                return
+            room = self.db.conn.execute(
+                "SELECT photo_path FROM rooms WHERE room_number=?", (room_number,)
+            ).fetchone()
+            if not room or not room["photo_path"]:
+                messagebox.showinfo("No room photo", f"No photo has been added for room {room_number}.")
+                return
+            if not os.path.isfile(room["photo_path"]):
+                messagebox.showerror(
+                    "Room photo unavailable",
+                    "The saved photo file could not be found. Select a new photo for this room.",
+                )
+                return
+            image = self.load_image(room["photo_path"], (1000, 700))
+            if image is None:
+                return
+            dialog = tk.Toplevel(self)
+            dialog.title(f"Room {room_number} photo")
+            dialog.transient(self)
+            preview = tk.Label(dialog, image=image, bg=self.colors()["card"])
+            preview.image = image
+            preview.pack(padx=16, pady=16)
 
         ttk.Button(toolbar, text="Add Room", command=add_room).pack(side="left", padx=(10,0))
+        ttk.Button(toolbar, text="Add / Change Photo", command=set_room_photo).pack(side="left", padx=5)
+        ttk.Button(toolbar, text="View Photo", command=view_room_photo).pack(side="left", padx=5)
         ttk.Button(toolbar, text="Refresh", command=refresh).pack(side="left", padx=5)
         refresh()
 
     def guests(self):
         self.clear()
-        self.title("Guest Management")
+        self.page_title("Guest Management")
         search = ttk.Entry(self.content, width=40)
         search.pack(anchor="w", padx=25)
         frame = ttk.Frame(self.content)
@@ -251,14 +651,13 @@ class HotelApp(tk.Tk):
             ).fetchall()
             for child in frame.winfo_children():
                 child.destroy()
-            table = ttk.Treeview(frame, columns=("ref","name","phone","email","nationality","id_type","id_number","created"),
-                                show="headings")
+            table = self.create_treeview(
+                frame, ("ref","name","phone","email","nationality","id_type","id_number","created")
+            )
             for col in ("ref","name","phone","email","nationality","id_type","id_number","created"):
                 table.heading(col, text=col.title())
                 table.column(col, width=135)
-            table.pack(fill="both", expand=True)
-            for row in rows:
-                table.insert("", "end", values=tuple(row))
+            self.insert_table_rows(table, rows)
         search.bind("<KeyRelease>", lambda _event: refresh())
 
         def add_guest():
@@ -303,7 +702,7 @@ class HotelApp(tk.Tk):
 
     def bookings(self):
         self.clear()
-        self.title("Room Booking")
+        self.page_title("Room Booking")
         toolbar = ttk.Frame(self.content)
         toolbar.pack(fill="x", padx=25)
         table_frame = ttk.Frame(self.content)
@@ -317,14 +716,13 @@ class HotelApp(tk.Tk):
             ).fetchall()
             for child in table_frame.winfo_children():
                 child.destroy()
-            table = ttk.Treeview(table_frame, columns=("id","ref","guest","room","arrival","departure","status","charge","deposit"),
-                                show="headings")
+            table = self.create_treeview(
+                table_frame, ("id","ref","guest","room","arrival","departure","status","charge","deposit")
+            )
             for col in ("id","ref","guest","room","arrival","departure","status","charge","deposit"):
                 table.heading(col, text=col.title())
                 table.column(col, width=125)
-            table.pack(fill="both", expand=True)
-            for row in rows:
-                table.insert("", "end", values=tuple(row))
+            self.insert_table_rows(table, rows)
             return table
 
         def create_booking():
@@ -397,7 +795,7 @@ class HotelApp(tk.Tk):
 
     def checkin(self):
         self.clear()
-        self.title("Check-in")
+        self.page_title("Check-in")
         frame = ttk.Frame(self.content)
         frame.pack(fill="both", expand=True, padx=25)
         rows = self.db.conn.execute(
@@ -405,13 +803,11 @@ class HotelApp(tk.Tk):
                FROM bookings b JOIN guests g ON g.id=b.guest_id LEFT JOIN rooms r ON r.id=b.room_id
                WHERE b.status='Confirmed' ORDER BY b.arrival_date"""
         ).fetchall()
-        table = ttk.Treeview(frame, columns=("id","ref","guest","room","arrival","status"), show="headings")
+        table = self.create_treeview(frame, ("id","ref","guest","room","arrival","status"))
         for col in ("id","ref","guest","room","arrival","status"):
             table.heading(col, text=col.title())
             table.column(col, width=180)
-        table.pack(fill="both", expand=True)
-        for row in rows:
-            table.insert("", "end", values=tuple(row))
+        self.insert_table_rows(table, rows)
         def perform():
             selected = table.selection()
             if not selected:
@@ -435,7 +831,7 @@ class HotelApp(tk.Tk):
 
     def checkout(self):
         self.clear()
-        self.title("Check-out")
+        self.page_title("Check-out")
         frame = ttk.Frame(self.content)
         frame.pack(fill="both", expand=True, padx=25)
         rows = self.db.conn.execute(
@@ -443,13 +839,11 @@ class HotelApp(tk.Tk):
                FROM bookings b JOIN guests g ON g.id=b.guest_id LEFT JOIN rooms r ON r.id=b.room_id
                WHERE b.status='Checked In' ORDER BY b.departure_date"""
         ).fetchall()
-        table = ttk.Treeview(frame, columns=("id","ref","guest","room","departure","status"), show="headings")
+        table = self.create_treeview(frame, ("id","ref","guest","room","departure","status"))
         for col in ("id","ref","guest","room","departure","status"):
             table.heading(col, text=col.title())
             table.column(col, width=180)
-        table.pack(fill="both", expand=True)
-        for row in rows:
-            table.insert("", "end", values=tuple(row))
+        self.insert_table_rows(table, rows)
         def perform():
             selected = table.selection()
             if not selected:
@@ -481,28 +875,112 @@ class HotelApp(tk.Tk):
 
     def payments(self):
         self.clear()
-        self.title("Payments")
+        self.page_title("Payments")
         toolbar = ttk.Frame(self.content)
         toolbar.pack(fill="x", padx=25)
         frame = ttk.Frame(self.content)
         frame.pack(fill="both", expand=True, padx=25, pady=10)
+        table = None
 
         def refresh():
+            nonlocal table
             rows = self.db.conn.execute(
-                """SELECT p.receipt_number,g.full_name,p.amount,p.method,p.kind,p.status,p.created_at,u.username
+                """SELECT p.id,p.receipt_number,g.full_name,p.amount,p.method,p.kind,p.status,p.created_at,u.username
                    FROM payments p LEFT JOIN guests g ON g.id=p.guest_id LEFT JOIN users u ON u.id=p.processed_by
                    ORDER BY p.id DESC"""
             ).fetchall()
             for child in frame.winfo_children():
                 child.destroy()
-            table = ttk.Treeview(frame, columns=("receipt","guest","amount","method","kind","status","date","employee"),
-                                 show="headings")
+            table = self.create_treeview(
+                frame, ("receipt","guest","amount","method","kind","status","date","employee")
+            )
             for col in ("receipt","guest","amount","method","kind","status","date","employee"):
                 table.heading(col, text=col.title())
                 table.column(col, width=145)
-            table.pack(fill="both", expand=True)
-            for row in rows:
-                table.insert("", "end", values=tuple(row))
+            for index, row in enumerate(rows):
+                tag = "even" if index % 2 else "odd"
+                table.insert("", "end", iid=str(row["id"]), values=tuple(row)[1:], tags=(tag,))
+
+        def print_receipt():
+            if not table or not table.selection():
+                messagebox.showwarning("Select payment", "Select a payment to create its receipt.")
+                return
+            payment_id = int(table.selection()[0])
+            payment = self.db.conn.execute(
+                """SELECT p.receipt_number,p.amount,p.method,p.kind,p.created_at,
+                          g.full_name,g.phone,b.booking_ref
+                   FROM payments p
+                   LEFT JOIN guests g ON g.id=p.guest_id
+                   LEFT JOIN bookings b ON b.id=p.booking_id
+                   WHERE p.id=?""",
+                (payment_id,),
+            ).fetchone()
+            if not payment:
+                messagebox.showerror("Receipt unavailable", "The selected payment no longer exists.")
+                return
+            default_name = f"{payment['receipt_number']}.html"
+            path = filedialog.asksaveasfilename(
+                title="Save printable receipt",
+                initialfile=default_name,
+                defaultextension=".html",
+                filetypes=[("Printable receipt (HTML)", "*.html")],
+            )
+            if not path:
+                return
+            logo_path = self.db.setting("logo_path")
+            logo = ""
+            if logo_path and os.path.isfile(logo_path):
+                logo_uri = Path(logo_path).resolve().as_uri()
+                logo = f'<img class="logo" src="{html.escape(logo_uri, quote=True)}" alt="Business logo">'
+            profile = [
+                self.db.setting("business_legal_name"),
+                self.db.setting("hotel_address"),
+                self.db.setting("hotel_phone"),
+                self.db.setting("hotel_email"),
+                self.db.setting("website"),
+                ("Tax ID: " + self.db.setting("tax_id")) if self.db.setting("tax_id") else "",
+            ]
+            profile_html = "".join(
+                f"<div>{html.escape(value)}</div>" for value in profile if value
+            )
+            amount = f"{self.db.setting('currency')} {float(payment['amount']):,.2f}"
+            receipt_html = f"""<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><title>Receipt {html.escape(payment['receipt_number'])}</title>
+<style>
+body{{font:15px Arial,sans-serif;color:#243447;margin:0;background:#f1f4f8}}
+.receipt{{max-width:680px;margin:32px auto;padding:36px;background:#fff;border:1px solid #dce3eb}}
+.brand{{text-align:center;border-bottom:2px solid #138a91;padding-bottom:20px;margin-bottom:24px}}
+.logo{{max-width:140px;max-height:80px;object-fit:contain;display:block;margin:0 auto 12px}}
+h1{{font-size:23px;margin:0 0 8px}} .muted{{color:#637386;line-height:1.55}}
+.number{{font-size:20px;font-weight:bold;margin:24px 0}}
+.line{{display:flex;justify-content:space-between;border-bottom:1px solid #e6ebf0;padding:12px 0}}
+.total{{font-size:20px;font-weight:bold;border:0}} .footer{{margin-top:28px;text-align:center;color:#637386}}
+@media print{{body{{background:#fff}}.receipt{{margin:0 auto;border:0}}}}
+</style></head><body><main class="receipt">
+<header class="brand">{logo}<h1>{html.escape(self.db.setting('hotel_name'))}</h1>
+<div class="muted">{profile_html}</div></header>
+<div class="number">Payment receipt: {html.escape(payment['receipt_number'])}</div>
+<div class="line"><span>Guest</span><strong>{html.escape(payment['full_name'] or 'Guest')}</strong></div>
+<div class="line"><span>Booking</span><strong>{html.escape(payment['booking_ref'] or '-')}</strong></div>
+<div class="line"><span>Payment type</span><strong>{html.escape(payment['kind'])}</strong></div>
+<div class="line"><span>Method</span><strong>{html.escape(payment['method'])}</strong></div>
+<div class="line"><span>Date</span><strong>{html.escape(payment['created_at'])}</strong></div>
+<div class="line total"><span>Amount paid</span><strong>{html.escape(amount)}</strong></div>
+<div class="footer">Thank you for staying with us.</div>
+</main></body></html>"""
+            try:
+                with open(path, "w", encoding="utf-8") as receipt_file:
+                    receipt_file.write(receipt_html)
+            except OSError as exc:
+                messagebox.showerror("Receipt could not be saved", str(exc))
+                return
+            if not webbrowser.open_new_tab(Path(path).resolve().as_uri()):
+                messagebox.showwarning(
+                    "Receipt saved",
+                    f"The receipt was saved, but could not be opened automatically:\n{path}",
+                )
+                return
+            messagebox.showinfo("Receipt ready", "Use your browser's Print command to print it or save it as PDF.")
 
         def record_payment():
             dialog = tk.Toplevel(self)
@@ -529,32 +1007,28 @@ class HotelApp(tk.Tk):
                     if not booking_var.get():
                         raise ValueError("Select a booking.")
                     value = float(amount.get())
-                    if value <= 0:
-                        raise ValueError("Amount must be greater than zero.")
                     booking_id = int(booking_var.get().split(" - ",1)[0])
-                    guest_id = self.db.conn.execute("SELECT guest_id FROM bookings WHERE id=?", (booking_id,)).fetchone()["guest_id"]
-                    receipt = f"RCPT-{datetime.now().strftime('%Y%m%d%H%M%S')}"
-                    self.db.conn.execute(
-                        """INSERT INTO payments(receipt_number,booking_id,guest_id,amount,method,kind,status,
-                           processed_by,created_at) VALUES (?,?,?,?, 'Payment','Completed',?,?)""",
-                        (receipt, booking_id, guest_id, value, method_var.get(), self.user["id"],
-                         datetime.now().isoformat(timespec="seconds")),
+                    receipt = self.db.record_payment(
+                        booking_id, self.user["id"], value, method_var.get()
                     )
-                    self.db.conn.commit()
-                    self.db.log(self.user["id"], "RECORD_PAYMENT", f"{receipt}: {value}")
                     dialog.destroy()
                     refresh()
-                except (ValueError, sqlite3.IntegrityError) as exc:
+                    messagebox.showinfo(
+                        "Payment saved",
+                        f"Payment {receipt} was recorded. Select it and choose Print Receipt.",
+                    )
+                except (ValueError, sqlite3.Error) as exc:
                     messagebox.showerror("Payment failed", str(exc))
             ttk.Button(dialog, text="Record Payment", command=save).grid(row=3, column=0, columnspan=2, pady=10)
 
         ttk.Button(toolbar, text="Record Payment", command=record_payment).pack(side="left")
+        ttk.Button(toolbar, text="Print Selected Receipt", command=print_receipt).pack(side="left", padx=5)
         ttk.Button(toolbar, text="Refresh", command=refresh).pack(side="left", padx=5)
         refresh()
 
     def housekeeping(self):
         self.clear()
-        self.title("Housekeeping")
+        self.page_title("Housekeeping")
         frame = ttk.Frame(self.content)
         frame.pack(fill="both", expand=True, padx=25)
         def refresh():
@@ -565,13 +1039,11 @@ class HotelApp(tk.Tk):
             ).fetchall()
             for child in frame.winfo_children():
                 child.destroy()
-            table = ttk.Treeview(frame, columns=("room","status","cleaning","description"), show="headings")
+            table = self.create_treeview(frame, ("room","status","cleaning","description"))
             for col in ("room","status","cleaning","description"):
                 table.heading(col, text=col.title())
                 table.column(col, width=220)
-            table.pack(fill="both", expand=True)
-            for row in rows:
-                table.insert("", "end", values=tuple(row))
+            self.insert_table_rows(table, rows)
             def update(status):
                 selected = table.selection()
                 if not selected:
@@ -594,7 +1066,7 @@ class HotelApp(tk.Tk):
 
     def maintenance(self):
         self.clear()
-        self.title("Maintenance")
+        self.page_title("Maintenance")
         toolbar = ttk.Frame(self.content)
         toolbar.pack(fill="x", padx=25)
         frame = ttk.Frame(self.content)
@@ -606,13 +1078,11 @@ class HotelApp(tk.Tk):
             ).fetchall()
             for child in frame.winfo_children():
                 child.destroy()
-            table = ttk.Treeview(frame, columns=("room","issue","status","created","resolved"), show="headings")
+            table = self.create_treeview(frame, ("room","issue","status","created","resolved"))
             for col in ("room","issue","status","created","resolved"):
                 table.heading(col, text=col.title())
                 table.column(col, width=180)
-            table.pack(fill="both", expand=True)
-            for row in rows:
-                table.insert("", "end", values=tuple(row))
+            self.insert_table_rows(table, rows)
         def add_request():
             dialog = tk.Toplevel(self)
             dialog.title("Maintenance Request")
@@ -646,7 +1116,7 @@ class HotelApp(tk.Tk):
 
     def reports(self):
         self.clear()
-        self.title("Reports")
+        self.page_title("Reports")
         toolbar = ttk.Frame(self.content)
         toolbar.pack(fill="x", padx=25)
         frame = ttk.Frame(self.content)
@@ -684,12 +1154,11 @@ class HotelApp(tk.Tk):
                 ).fetchall()
                 columns=("receipt_number","amount","method","kind","status","created_at")
             for child in frame.winfo_children(): child.destroy()
-            table=ttk.Treeview(frame,columns=columns,show="headings")
+            table=self.create_treeview(frame,columns)
             for col in columns:
                 table.heading(col,text=col.title())
                 table.column(col,width=150)
-            table.pack(fill="both",expand=True)
-            for row in rows: table.insert("", "end", values=tuple(row))
+            self.insert_table_rows(table, rows)
             def export_csv():
                 path=filedialog.asksaveasfilename(defaultextension=".csv",filetypes=[("CSV","*.csv")])
                 if not path:return
@@ -706,12 +1175,76 @@ class HotelApp(tk.Tk):
         ttk.Button(toolbar, text="Generate", command=run).pack(side="left", padx=5)
         run()
 
+    def website_admin(self):
+        self.clear()
+        self.page_title("Website Admin")
+        colors = self.colors()
+        panel = tk.Frame(
+            self.content, bg=colors["card"],
+            highlightbackground=colors["border"], highlightthickness=1,
+        )
+        panel.pack(fill="x", padx=26, pady=10)
+        tk.Label(
+            panel, text="Open your website's admin dashboard",
+            font=("Segoe UI", 13, "bold"), bg=colors["card"], fg=colors["text"],
+        ).pack(anchor="w", padx=20, pady=(18, 5))
+        tk.Label(
+            panel,
+            text="Enter the admin login address. Sign in on the website; this app does not store website passwords.",
+            font=("Segoe UI", 9), bg=colors["card"], fg=colors["muted"],
+        ).pack(anchor="w", padx=20, pady=(0, 14))
+        url_var = tk.StringVar(value=self.db.setting("website_admin_url"))
+        url_entry = ttk.Entry(panel, textvariable=url_var)
+        url_entry.pack(fill="x", padx=20, pady=(0, 14))
+        status = tk.Label(panel, text="", font=("Segoe UI", 9),
+                          bg=colors["card"], fg=colors["muted"])
+        status.pack(anchor="w", padx=20, pady=(0, 10))
+
+        def save_url():
+            try:
+                url = self.normalize_website_url(url_var.get())
+                self.db.conn.execute(
+                    "INSERT INTO settings(key,value) VALUES ('website_admin_url',?) "
+                    "ON CONFLICT(key) DO UPDATE SET value=excluded.value",
+                    (url,),
+                )
+                self.db.conn.commit()
+            except (ValueError, sqlite3.Error) as exc:
+                self.db.conn.rollback()
+                messagebox.showerror("Invalid dashboard address", str(exc))
+                return None
+            url_var.set(url)
+            try:
+                self.db.log(self.user["id"], "UPDATE_WEBSITE_ADMIN_URL", url)
+            except sqlite3.Error as exc:
+                messagebox.showerror("Address saved, audit log failed", str(exc))
+            status.configure(text="Admin dashboard address saved.")
+            return url
+
+        def open_dashboard():
+            url = save_url()
+            if not url:
+                return
+            if not webbrowser.open_new_tab(url):
+                messagebox.showerror(
+                    "Could not open website",
+                    "The admin address was saved, but no browser could open it.",
+                )
+                return
+            status.configure(text="Opened in your default web browser. The app remains open.")
+
+        actions = ttk.Frame(panel)
+        actions.pack(fill="x", padx=20, pady=(0, 18))
+        ttk.Button(actions, text="Save Address", command=save_url).pack(side="left")
+        ttk.Button(actions, text="Open Admin Dashboard", style="Primary.TButton",
+                   command=open_dashboard).pack(side="left", padx=8)
+
     def users(self):
         if self.user["role"] != "Administrator":
             messagebox.showerror("Permission denied", "Only administrators can manage users.")
             return
         self.clear()
-        self.title("User Management")
+        self.page_title("User Management")
         frame = ttk.Frame(self.content)
         frame.pack(fill="both", expand=True, padx=25, pady=10)
 
@@ -721,12 +1254,11 @@ class HotelApp(tk.Tk):
                 "FROM users u JOIN roles r ON r.id=u.role_id ORDER BY u.username"
             ).fetchall()
             for child in frame.winfo_children(): child.destroy()
-            table=ttk.Treeview(frame,columns=("id","username","name","role","active"),show="headings")
+            table=self.create_treeview(frame,("id","username","name","role","active"))
             for col in ("id","username","name","role","active"):
                 table.heading(col,text=col.title())
                 table.column(col,width=180)
-            table.pack(fill="both",expand=True)
-            for row in rows: table.insert("", "end", values=tuple(row))
+            self.insert_table_rows(table, rows)
             def add_user():
                 dialog=tk.Toplevel(self)
                 dialog.title("Create User")
@@ -769,42 +1301,121 @@ class HotelApp(tk.Tk):
             messagebox.showerror("Permission denied","Only administrators can change hotel settings.")
             return
         self.clear()
-        self.title("Hotel Settings")
-        form=ttk.Frame(self.content,padding=25)
-        form.pack(fill="both",expand=True)
-        keys=[
-            ("hotel_name","Hotel name"),("hotel_address","Hotel address"),
-            ("hotel_phone","Telephone"),("hotel_email","Email"),
-            ("currency","Currency"),("tax_rate","Tax rate (%)"),
-            ("check_in_time","Check-in time"),("check_out_time","Check-out time"),
+        self.page_title("Business Profile & Settings")
+        notebook = ttk.Notebook(self.content)
+        notebook.pack(fill="both", expand=True, padx=25, pady=(0, 10))
+        profile_tab = ttk.Frame(notebook, padding=18)
+        operations_tab = ttk.Frame(notebook, padding=18)
+        notebook.add(profile_tab, text="Business profile")
+        notebook.add(operations_tab, text="Operations & appearance")
+        entries = {}
+
+        profile_fields = [
+            ("hotel_name", "Property display name"),
+            ("business_legal_name", "Legal business name"),
+            ("hotel_address", "Business address"),
+            ("hotel_phone", "Telephone"),
+            ("hotel_email", "Email"),
+            ("website", "Website"),
+            ("website_admin_url", "Website admin dashboard URL"),
+            ("business_registration", "Business registration number"),
+            ("tax_id", "Tax identification number"),
+            ("logo_path", "Logo file"),
         ]
-        entries={}
-        for i,(key,label) in enumerate(keys):
-            ttk.Label(form,text=label).grid(row=i,column=0,sticky="w",pady=7)
-            entry=ttk.Entry(form,width=45)
-            entry.insert(0,self.db.setting(key))
-            entry.grid(row=i,column=1,pady=7,padx=10)
-            entries[key]=entry
+        for i, (key, label) in enumerate(profile_fields):
+            ttk.Label(profile_tab, text=label).grid(row=i, column=0, sticky="w", pady=6)
+            entry = ttk.Entry(profile_tab, width=48)
+            entry.insert(0, self.db.setting(key))
+            entry.grid(row=i, column=1, sticky="ew", padx=10, pady=6)
+            entries[key] = entry
+            if key == "logo_path":
+                def choose_logo(target=entry):
+                    path = filedialog.askopenfilename(
+                        title="Choose business logo",
+                        filetypes=[("Image files", "*.png *.jpg *.jpeg *.webp *.gif *.bmp")],
+                    )
+                    if path:
+                        try:
+                            self.validate_image(path)
+                        except ValueError as exc:
+                            messagebox.showerror("Invalid logo image", str(exc))
+                            return
+                        target.delete(0, "end")
+                        target.insert(0, path)
+                ttk.Button(profile_tab, text="Browse", command=choose_logo).grid(
+                    row=i, column=2, padx=(0, 8), pady=6
+                )
+        ttk.Label(
+            profile_tab,
+            text="This information appears in the dashboard and printed receipts.",
+            foreground="#66788a",
+        ).grid(row=len(profile_fields), column=0, columnspan=3, sticky="w", pady=(8, 0))
+        profile_tab.columnconfigure(1, weight=1)
+
+        operation_fields = [
+            ("currency", "Currency code"),
+            ("tax_rate", "Tax rate (%)"),
+            ("check_in_time", "Check-in time (HH:MM)"),
+            ("check_out_time", "Check-out time (HH:MM)"),
+        ]
+        for i, (key, label) in enumerate(operation_fields):
+            ttk.Label(operations_tab, text=label).grid(row=i, column=0, sticky="w", pady=8)
+            entry = ttk.Entry(operations_tab, width=32)
+            entry.insert(0, self.db.setting(key))
+            entry.grid(row=i, column=1, sticky="w", padx=10, pady=8)
+            entries[key] = entry
+        ttk.Label(operations_tab, text="Application theme").grid(row=4, column=0, sticky="w", pady=8)
+        theme = ttk.Combobox(
+            operations_tab, state="readonly", width=29,
+            values=("Warm Luxury", "Ocean", "Forest", "Sunset", "Slate"),
+        )
+        theme.set(self.db.setting("theme") or "Warm Luxury")
+        theme.grid(row=4, column=1, sticky="w", padx=10, pady=8)
+        entries["theme"] = theme
+
         def save():
             try:
-                tax=float(entries["tax_rate"].get())
-                if tax<0 or tax>100:
+                if not entries["hotel_name"].get().strip():
+                    raise ValueError("Property display name is required.")
+                if not entries["currency"].get().strip():
+                    raise ValueError("Currency code is required.")
+                admin_url = entries["website_admin_url"].get().strip()
+                if admin_url:
+                    entries["website_admin_url"].delete(0, "end")
+                    entries["website_admin_url"].insert(
+                        0, self.normalize_website_url(admin_url)
+                    )
+                tax = float(entries["tax_rate"].get())
+                if tax < 0 or tax > 100:
                     raise ValueError("Tax rate must be between 0 and 100.")
+                for key in ("check_in_time", "check_out_time"):
+                    try:
+                        datetime.strptime(entries[key].get().strip(), "%H:%M")
+                    except ValueError:
+                        raise ValueError(f"{key.replace('_', ' ').title()} must use HH:MM (24-hour) format.")
+                self.db.conn.execute("BEGIN")
                 for key,entry in entries.items():
                     self.db.conn.execute(
                         "INSERT INTO settings(key,value) VALUES (?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value",
                         (key,entry.get().strip()),
                     )
                 self.db.conn.commit()
+            except (ValueError, sqlite3.Error) as exc:
+                self.db.conn.rollback()
+                messagebox.showerror("Invalid settings",str(exc))
+                return
+            try:
                 self.db.log(self.user["id"],"UPDATE_SETTINGS","Hotel settings")
                 messagebox.showinfo("Saved","Hotel settings saved.")
-            except (ValueError,sqlite3.IntegrityError) as exc:
-                messagebox.showerror("Invalid settings",str(exc))
-        ttk.Button(form,text="Save Settings",command=save).grid(row=len(keys),column=0,columnspan=2,pady=15)
+                self.build_shell()
+            except sqlite3.Error as exc:
+                messagebox.showerror("Settings saved, audit log failed", str(exc))
+
+        ttk.Button(self.content, text="Save Business Profile", command=save).pack(pady=(0, 14))
 
     def backup_view(self):
         self.clear()
-        self.title("Database Backup")
+        self.page_title("Database Backup")
         frame=ttk.Frame(self.content,padding=25)
         frame.pack(fill="both",expand=True)
         def backup():

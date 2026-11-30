@@ -4,6 +4,8 @@ import tkinter as tk
 import unittest
 from datetime import date, timedelta
 
+from PIL import Image
+
 from main import HotelApp
 from hotel_app import Database
 
@@ -11,6 +13,28 @@ from hotel_app import Database
 class HotelAppStartupTests(unittest.TestCase):
     def test_tk_window_title_method_is_not_shadowed(self):
         self.assertIs(HotelApp.title, tk.Tk.title)
+
+    def test_website_admin_url_requires_http_or_https_without_credentials(self):
+        self.assertEqual(
+            HotelApp.normalize_website_url("bagulegacyhomes.online/admin"),
+            "https://bagulegacyhomes.online/admin",
+        )
+        with self.assertRaises(ValueError):
+            HotelApp.normalize_website_url("file:///C:/Users/admin/secret.txt")
+        with self.assertRaises(ValueError):
+            HotelApp.normalize_website_url("https://admin:secret@example.com")
+
+    def test_room_photo_validation_accepts_images_and_rejects_invalid_files(self):
+        with tempfile.TemporaryDirectory() as directory:
+            image_path = os.path.join(directory, "room.png")
+            Image.new("RGB", (4, 3)).save(image_path)
+            HotelApp.validate_image(image_path)
+
+            invalid_path = os.path.join(directory, "not-an-image.png")
+            with open(invalid_path, "w", encoding="utf-8") as invalid_file:
+                invalid_file.write("not an image")
+            with self.assertRaises(ValueError):
+                HotelApp.validate_image(invalid_path)
 
 
 class HotelBusinessTests(unittest.TestCase):
@@ -40,8 +64,25 @@ class HotelBusinessTests(unittest.TestCase):
     def test_business_profile_defaults_are_seeded(self):
         self.assertEqual(self.db.setting("hotel_name"), "Derycode Hotel")
         self.assertEqual(self.db.setting("currency"), "UGX")
-        self.assertEqual(self.db.setting("theme"), "Ocean")
+        self.assertEqual(self.db.setting("theme"), "Warm Luxury")
         self.assertEqual(self.db.setting("logo_path"), "")
+        self.assertEqual(self.db.setting("website_admin_url"), "")
+
+    def test_warm_luxury_upgrade_only_migrates_the_previous_default_once(self):
+        self.db.conn.execute("UPDATE settings SET value='Ocean' WHERE key='theme'")
+        self.db.conn.execute("DELETE FROM settings WHERE key='warm_luxury_theme_migration'")
+        self.db.conn.commit()
+        path = self.db.path
+        self.db.conn.close()
+
+        self.db = Database(path)
+        self.assertEqual(self.db.setting("theme"), "Warm Luxury")
+        self.db.conn.execute("UPDATE settings SET value='Ocean' WHERE key='theme'")
+        self.db.conn.commit()
+        self.db.conn.close()
+
+        self.db = Database(path)
+        self.assertEqual(self.db.setting("theme"), "Ocean")
 
     def test_double_booking_is_prevented(self):
         arrival = date.today().isoformat()

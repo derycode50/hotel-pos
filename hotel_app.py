@@ -202,6 +202,7 @@ class Database:
             "hotel_phone": "",
             "hotel_email": "",
             "website": "",
+            "website_admin_url": "",
             "business_registration": "",
             "tax_id": "",
             "logo_path": "",
@@ -209,10 +210,19 @@ class Database:
             "tax_rate": "0",
             "check_in_time": "14:00",
             "check_out_time": "11:00",
-            "theme": "Ocean",
+            "theme": "Warm Luxury",
         }
         for key, value in defaults.items():
             self.conn.execute("INSERT OR IGNORE INTO settings(key,value) VALUES (?,?)", (key, value))
+        if not self.conn.execute(
+            "SELECT 1 FROM settings WHERE key='warm_luxury_theme_migration'"
+        ).fetchone():
+            self.conn.execute(
+                "UPDATE settings SET value='Warm Luxury' WHERE key='theme' AND value='Ocean'"
+            )
+            self.conn.execute(
+                "INSERT INTO settings(key,value) VALUES ('warm_luxury_theme_migration','1')"
+            )
         if self.conn.execute("SELECT COUNT(*) FROM room_types").fetchone()[0] == 0:
             types = [
                 ("Standard Single", 80000, 1, "Single bed"),

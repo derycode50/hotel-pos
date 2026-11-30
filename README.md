@@ -4,6 +4,13 @@ Windows desktop hotel room, guest, reservation, reception, billing, housekeeping
 
 The administrator can configure the business profile, contact and tax details, logo, operating hours, currency, and application theme in **Settings**. The dashboard summarizes occupancy, arrivals and departures, completed-payment revenue, and operational alerts. In **Payments**, select a payment and choose **Print Selected Receipt** to create a branded HTML receipt that can be printed or saved as PDF from a browser.
 
+## Branding, room photos, and website access
+
+- Choose a logo in **Settings > Business profile**. The logo appears on the sign-in screen and navigation sidebar and is included on printed receipts.
+- Add a room photo while creating a room, or select an existing room and choose **Add / Change Photo**. Select **View Photo** to preview it. Room photos support PNG, JPEG, WebP, GIF, and BMP.
+- Choose **Website Admin** to save an admin dashboard URL and open it in your default browser. Sign-in remains on the website; the app does not store website passwords or synchronize booking data.
+- **Warm Luxury** is the default theme. Ocean, Forest, Sunset, and Slate remain available in **Settings > Operations & appearance**.
+
 ## Requirements
 
 - Windows 10 or 11

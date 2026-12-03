@@ -96,6 +96,22 @@ def create_booking(conn: Connection, data: dict) -> dict:
         if existing:
             return existing          # the retry lands on the booking already made
 
+    # A desk that has never seen the server's UUIDs names the guest and room the
+    # way a receptionist does; resolve those to ids before anything else.
+    if data.get("guest_ref") and not data.get("guest_id"):
+        row = conn.execute("SELECT id FROM guests WHERE guest_ref = %s",
+                           (data["guest_ref"],)).fetchone()
+        if not row:
+            raise BusinessError("That guest is not on this server yet.")
+        data["guest_id"] = str(row["id"])
+    if data.get("room_number") and not data.get("room_id"):
+        row = conn.execute("SELECT id, room_type_id FROM rooms WHERE room_number = %s",
+                           (data["room_number"],)).fetchone()
+        if not row:
+            raise BusinessError("That room is not on this server yet.")
+        data["room_id"] = str(row["id"])
+        data["room_type_id"] = str(row["room_type_id"])
+
     room_id = data.get("room_id")
     room_type_id = data["room_type_id"]
 

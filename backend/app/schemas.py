@@ -18,8 +18,12 @@ class LoginResponse(BaseModel):
 
 
 class BookingCreate(BaseModel):
-    guest_id: str
-    room_type_id: str
+    # A terminal that has never seen the server's UUIDs names the guest and room
+    # the way a receptionist does. The service resolves those to ids.
+    guest_ref: str | None = None
+    room_number: str | None = None
+    guest_id: str | None = None
+    room_type_id: str | None = None
     room_id: str | None = None
     arrival_date: date
     departure_date: date
@@ -57,6 +61,9 @@ class CheckoutRequest(BaseModel):
 
 
 class GuestCreate(BaseModel):
+    # A desk that already numbers its guests keeps its own reference; the server
+    # adopts it so both sides speak the same identity.
+    guest_ref: str | None = None
     full_name: str
     phone: str = ""
     email: str = ""

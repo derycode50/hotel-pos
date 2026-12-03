@@ -90,3 +90,36 @@ refusing to be edited.
    without a restart.
 3. Decide the tax rule at checkout. It is deliberately zero today rather than
    invented.
+
+## What the desktop app does with it
+
+The screens no longer contain SQL. `repository.py` holds every statement the
+interface uses, under a name, and two implementations answer to it:
+
+  SqliteRepository  the local file, unchanged behaviour, still the default
+  ApiRepository     writes locally, mirrors to this server, and pulls other
+                    terminals' work into the local copy
+
+Set the backend:
+
+```
+set HOTEL_BACKEND=api
+set HOTEL_API_URL=http://192.168.1.20:8000
+set HOTEL_API_TOKEN=<token from /auth/login>
+```
+
+Leave `HOTEL_BACKEND` unset and the app behaves exactly as before.
+
+### How a booking travels
+
+1. The desk writes the booking into its own SQLite file, so the receptionist
+   sees it confirmed instantly and a power cut changes nothing.
+2. The same operation goes into `sync_outbox` with a `client_op_id`.
+3. When the server answers, the queue drains in order. A retry after a timeout
+   carries the same id, so the booking lands once.
+4. Other terminals pull `/sync/changes` and merge on natural keys (guest_ref,
+   room_number, booking_ref), because the server issues UUIDs and the local
+   file has its own integers.
+
+Verified by `tests/test_two_terminals.py`, which runs two real SQLite files
+against the real API: one books, the other pulls and sees it.

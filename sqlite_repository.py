@@ -3,12 +3,26 @@ from __future__ import annotations
 
 from datetime import date
 
-from repository import Repository
+from repository import NAMED_QUERIES, Repository
 
 
 class SqliteRepository(Repository):
     def __init__(self, db):
         self.db = db
+
+    # ── the screens' named queries ──
+    def q(self, name: str, params: tuple = ()):
+        """Run one of the registry's statements against the local file."""
+        sql = NAMED_QUERIES.get(name)
+        if sql is None:
+            raise KeyError(f"unknown query: {name}")
+        return self.db.conn.execute(sql, params)
+
+    def commit(self) -> None:
+        self.db.conn.commit()
+
+    def rollback(self) -> None:
+        self.db.conn.rollback()
 
     def setting(self, key: str) -> str:
         return self.db.setting(key)

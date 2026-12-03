@@ -6,6 +6,7 @@ is the desktop app, a phone, or a script.
 from datetime import date
 
 from fastapi import Depends, FastAPI, HTTPException, Header
+from pydantic import BaseModel
 from psycopg.errors import UniqueViolation
 
 from . import service
@@ -68,8 +69,15 @@ def list_guests(q: str = "", user=Depends(current_user)):
 @app.post("/guests", status_code=201)
 def create_guest(body: GuestCreate, user=Depends(current_user)):
     with transaction() as conn:
-        # Derive the next reference from the rows actually present, so a restored
-        # backup or a hand-typed guest can never collide with the counter.
+        # A desk that already numbered this guest keeps its own reference, and a
+        # retried push updates rather than duplicating.
+        if body.guest_ref:
+            existing = conn.execute("SELECT * FROM guests WHERE guest_ref = %s",
+                                    (body.guest_ref,)).fetchone()
+            if existing:
+                return existing
+        # Otherwise derive the next reference from the rows actually present, so a
+        # restored backup or a hand-typed guest can never collide with the counter.
         ref = conn.execute(
             """
             SELECT COALESCE(MAX(NULLIF(regexp_replace(guest_ref, '\\D', '', 'g'), '')::bigint), 0) + 1 AS n
@@ -83,7 +91,7 @@ def create_guest(body: GuestCreate, user=Depends(current_user)):
             VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s)
             RETURNING *
             """,
-            (f"G-{ref:05d}", body.full_name, body.phone, body.email, body.gender, body.nationality,
+            (body.guest_ref or f"G-{ref:05d}", body.full_name, body.phone, body.email, body.gender, body.nationality,
              body.address, body.id_type, body.id_number, body.emergency_contact),
         ).fetchone()
     return row
@@ -201,3 +209,113 @@ def set_password(user_id: str, new_password: str, user=Depends(current_user)):
     if not changed:
         raise HTTPException(404, "No such user.")
     return {"ok": True}
+
+
+
+# ── writes the desktop mirrors ────────────────────────────────────────────────
+
+class RoomIn(BaseModel):
+    room_number: str
+    room_type_name: str = "Standard"
+    status: str = "Available"
+    description: str = ""
+    photo_path: str = ""
+
+
+@app.post("/rooms")
+def add_room(body: RoomIn, user=Depends(current_user)):
+    with transaction() as conn:
+        kind = conn.execute("SELECT id FROM room_types WHERE name=%s", (body.room_type_name,)).fetchone()
+        if not kind:
+            kind = conn.execute(
+                "INSERT INTO room_types(name, base_price_cents, capacity) VALUES (%s, 0, 2) RETURNING id",
+                (body.room_type_name,)).fetchone()
+        row = conn.execute(
+            """INSERT INTO rooms(room_number,room_type_id,status,description,cleaning_status,photo_path)
+               VALUES (%s,%s,%s,%s,'Clean',%s)
+               ON CONFLICT (room_number) DO UPDATE
+                  SET status=EXCLUDED.status, description=EXCLUDED.description,
+                      photo_path=EXCLUDED.photo_path
+               RETURNING id""",
+            (body.room_number, kind["id"], body.status, body.description, body.photo_path),
+        ).fetchone()
+    return {"id": str(row["id"])}
+
+
+@app.post("/rooms/{room_number}/photo")
+def set_room_photo(room_number: str, body: dict, user=Depends(current_user)):
+    with transaction() as conn:
+        conn.execute("UPDATE rooms SET photo_path=%s WHERE room_number=%s",
+                     (body.get("photo_path", ""), room_number))
+    return {"ok": True}
+
+
+@app.post("/rooms/{room_number}/housekeeping")
+def set_housekeeping(room_number: str, body: dict, user=Depends(current_user)):
+    with transaction() as conn:
+        conn.execute("UPDATE rooms SET cleaning_status=%s, status=%s WHERE room_number=%s",
+                     (body.get("cleaning_status", "Clean"), body.get("status", "Available"), room_number))
+    return {"ok": True}
+
+
+@app.post("/rooms/id/{room_id}/status")
+def set_room_status(room_id: str, body: dict, user=Depends(current_user)):
+    with transaction() as conn:
+        conn.execute("UPDATE rooms SET status=%s WHERE id=%s", (body.get("status", "Available"), room_id))
+    return {"ok": True}
+
+
+@app.post("/maintenance")
+def add_maintenance(body: dict, user=Depends(current_user)):
+    with transaction() as conn:
+        conn.execute(
+            "INSERT INTO maintenance_requests(room_id,issue,status,requested_by) VALUES (%s,%s,%s,%s)",
+            (body["room_id"], body["issue"], body.get("status", "Open"), body.get("requested_by")),
+        )
+    return {"ok": True}
+
+
+@app.post("/settings")
+def put_setting(body: dict, user=Depends(current_user)):
+    with transaction() as conn:
+        conn.execute(
+            """INSERT INTO settings(key,value) VALUES (%s,%s)
+               ON CONFLICT (key) DO UPDATE SET value=EXCLUDED.value""",
+            (body["key"], body["value"]),
+        )
+    return {"ok": True}
+
+
+# ── the pull feed ─────────────────────────────────────────────────────────────
+
+@app.get("/sync/changes")
+def sync_changes(since: str = "1970-01-01T00:00:00", user=Depends(current_user)):
+    """Everything changed since the caller's cursor, in natural-key form.
+
+    A terminal that has been offline asks for this and merges the answer into
+    its own copy, so it sees bookings made at the other desk.
+    """
+    with transaction() as conn:
+        guests = conn.execute(
+            """SELECT guest_ref, full_name, gender, phone, email, nationality, address,
+                      id_type, id_number, emergency_contact, created_at
+                 FROM guests WHERE created_at >= %s ORDER BY created_at""", (since,)).fetchall()
+        rooms = conn.execute(
+            """SELECT room_number, status, cleaning_status, description, photo_path
+                 FROM rooms ORDER BY room_number""").fetchall()
+        bookings = conn.execute(
+            """SELECT b.booking_ref, g.guest_ref, r.room_number, b.arrival_date, b.departure_date,
+                      b.status, b.rate_cents, b.created_by, b.created_at
+                 FROM bookings b
+                 JOIN guests g ON g.id = b.guest_id
+                 JOIN rooms r ON r.id = b.room_id
+                WHERE b.created_at >= %s ORDER BY b.created_at""", (since,)).fetchall()
+        now = conn.execute("SELECT now() AS t").fetchone()["t"]
+    return {
+        "server_time": now.isoformat(timespec="seconds"),
+        "guests": [{**g, "created_at": g["created_at"].isoformat(timespec="seconds")} for g in guests],
+        "rooms": rooms,
+        "bookings": [{**b, "arrival_date": b["arrival_date"].isoformat(),
+                      "departure_date": b["departure_date"].isoformat(),
+                      "created_at": b["created_at"].isoformat(timespec="seconds")} for b in bookings],
+    }

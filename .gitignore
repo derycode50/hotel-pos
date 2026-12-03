@@ -1,0 +1,24 @@
+# Python
+__pycache__/
+*.py[cod]
+.venv/
+venv/
+
+# PyInstaller build output — build it, do not commit it
+build/
+dist/
+*.spec.bak
+Analysis-*.toc
+EXE-*.toc
+PKG-*.toc
+PYZ-*.pyz
+PYZ-*.toc
+base_library.zip
+warn-*.txt
+xref-*.html
+*.pkg
+
+# local data
+*.db
+*.db-wal
+*.db-shm

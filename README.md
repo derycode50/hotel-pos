@@ -2,6 +2,10 @@
 
 Windows desktop hotel room, guest, reservation, reception, billing, housekeeping, reporting, and database backup application.
 
+[View pricing](./PRICING.md): once-off purchase and yearly subscription options.
+
+The interface uses larger, bold navigation and headings, roomier controls and tables, and consistent spacing while retaining the Warm Luxury palette.
+
 The administrator can configure the business profile, contact and tax details, logo, operating hours, currency, and application theme in **Settings**. The dashboard uses saved room, booking, invoice, service-charge, and completed-payment records for its room counts, occupancy, arrivals and departures, revenue, and outstanding balances. Its trend selector shows 7- and 30-day revenue, six-month revenue, recent occupancy, or booking volume. Quick actions open common workflows, and the sidebar groups pages into collapsible sections. In **Payments**, select a payment and choose **Print Selected Receipt** to create a branded HTML receipt that can be printed or saved as PDF from a browser.
 
 ## Branding, room photos, and website access
@@ -11,12 +15,13 @@ The administrator can configure the business profile, contact and tax details, l
 - Add a room photo while creating a room, or select an existing room and choose **Add / Change Photo**. Select **View Photo** to preview it. Room photos support PNG, JPEG, WebP, GIF, and BMP.
 - Choose **Website Admin** to save an admin dashboard URL and open it in your default browser. Sign-in remains on the website; the app does not store website passwords or synchronize booking data.
 - **Warm Luxury** is the default theme. Ocean, Forest, Sunset, and Slate remain available in **Settings > Operations & appearance**.
+- After sign-in, the app checks public GitHub Releases for a newer version at most once every 24 hours. Use **Check for Updates** in the top bar to check at any time. When an update is available, the app asks whether to open its release page so you can review and download it; updates are not installed automatically.
 
 ## Requirements
 
 - Windows 10 or 11
 - Python 3.12
-- Internet access only when installing dependencies
+- Internet access for installing dependencies and checking for updates
 
 ## Install and run
 

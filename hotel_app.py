@@ -7,6 +7,7 @@ import hashlib
 import os
 import shutil
 import csv
+from uuid import uuid4
 
 
 APP_DIR = os.path.dirname(os.path.abspath(__file__))
@@ -556,7 +557,7 @@ class Database:
     @staticmethod
     def new_receipt_number(booking_id):
         timestamp = datetime.now().strftime("%Y%m%d%H%M%S%f")
-        return f"RCPT-{timestamp}-{booking_id}"
+        return f"RCPT-{timestamp}-{booking_id}-{uuid4().hex}"
 
     def record_payment(self, booking_id, user_id, amount, payment_method):
         self.conn.execute("BEGIN IMMEDIATE")

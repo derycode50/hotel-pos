@@ -5,11 +5,45 @@ import tkinter as tk
 import unittest
 from datetime import date, timedelta
 from decimal import Decimal
+from unittest.mock import patch
 
 from PIL import Image
 
 from main import HotelApp
 from hotel_app import Database
+from update_checker import find_newer_release, is_newer_version, release_page_url
+
+
+class UpdateCheckerTests(unittest.TestCase):
+    def test_version_comparison_orders_prereleases_and_stable_releases(self):
+        self.assertTrue(is_newer_version("1.5.0-beta.10", "1.5.0-beta.3"))
+        self.assertTrue(is_newer_version("1.5.0", "1.5.0-beta.3"))
+        self.assertFalse(is_newer_version("1.5.0-beta.3", "1.5.0"))
+        self.assertFalse(is_newer_version("1.5.0-beta.2", "1.5.0-beta.3"))
+
+    def test_release_selection_ignores_drafts_and_invalid_tags(self):
+        releases = [
+            {"tag_name": "v1.5.0-beta.4"},
+            {"tag_name": "v1.5.0", "name": "Stable release"},
+            {"tag_name": "v9.0.0", "draft": True},
+            {"tag_name": "not-a-version"},
+            None,
+        ]
+
+        selected = find_newer_release(releases, "1.5.0-beta.3")
+
+        self.assertEqual(selected["tag_name"], "v1.5.0")
+
+    def test_older_public_release_is_not_offered_as_an_update(self):
+        releases = [{"tag_name": "v1.2.6"}]
+
+        self.assertIsNone(find_newer_release(releases, "1.5.0-beta.3"))
+
+    def test_release_page_url_uses_the_configured_github_repository(self):
+        self.assertEqual(
+            release_page_url("v1.5.0-beta.4"),
+            "https://github.com/derycode50/hotel-pos/releases/tag/v1.5.0-beta.4",
+        )
 
 
 class HotelAppStartupTests(unittest.TestCase):
@@ -62,6 +96,14 @@ class HotelBusinessTests(unittest.TestCase):
 
     def tearDown(self):
         self.db.conn.close()
+
+    def test_receipt_numbers_remain_unique_when_generated_at_same_time(self):
+        with patch("hotel_app.datetime") as mocked_datetime:
+            mocked_datetime.now.return_value.strftime.return_value = "20261203000000000000"
+            first = self.db.new_receipt_number(1)
+            second = self.db.new_receipt_number(1)
+
+        self.assertNotEqual(first, second)
 
     def test_business_profile_defaults_are_seeded(self):
         self.assertEqual(self.db.setting("hotel_name"), "Derycode Hotel")

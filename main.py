@@ -1,32 +1,39 @@
 import os
 import csv
 import html
+from http.client import HTTPException
 import sqlite3
 import tkinter as tk
 from tkinter import ttk, messagebox, filedialog
 from datetime import datetime, timedelta
 from pathlib import Path
+from queue import Empty, Queue
+from threading import Thread
 from urllib.parse import urlparse
 import webbrowser
 
 from PIL import Image, ImageTk
 
 from hotel_app import Database, APP_DIR, money
+from update_checker import fetch_newer_release, release_page_url
 
 
-APP_VERSION = "1.5.0-beta.1"
+APP_VERSION = "1.5.0-beta.3"
 
 
 class HotelApp(tk.Tk):
     def __init__(self):
         super().__init__()
+        self.option_add("*Font", ("Segoe UI", 11))
         self.title(f"Derycode Hotel Management {APP_VERSION}")
         icon_path = Path(APP_DIR) / "assets" / "DerycodeHotel.ico"
         self.iconbitmap(default=str(icon_path))
-        self.geometry("1220x780")
-        self.minsize(980, 640)
+        self.geometry("1280x820")
+        self.minsize(1080, 700)
         self.db = Database()
         self.user = None
+        self.update_result_queue = Queue()
+        self.update_check_in_progress = False
         self.configure(bg="#edf2f7")
         self.login()
 
@@ -96,29 +103,29 @@ class HotelApp(tk.Tk):
         style.theme_use("clam")
         style.configure("TFrame", background=colors["bg"])
         style.configure("TLabel", background=colors["bg"], foreground=colors["text"],
-                        font=("Segoe UI", 9))
+                        font=("Segoe UI", 11))
         style.configure("TButton", background=colors["card"], foreground=colors["text"],
-                        padding=(12, 8), font=("Segoe UI", 9))
+                        padding=(14, 10), font=("Segoe UI", 11, "bold"))
         style.map("TButton", background=[("active", colors["border"])],
                   foreground=[("disabled", colors["muted"])])
         style.configure("Primary.TButton", background=colors["accent"], foreground="white",
-                        padding=(14, 9), font=("Segoe UI", 10, "bold"))
+                        padding=(16, 11), font=("Segoe UI", 12, "bold"))
         style.map("Primary.TButton", background=[("active", colors["primary"])],
                   foreground=[("active", "white")])
-        style.configure("TEntry", padding=7, fieldbackground=colors["card"],
+        style.configure("TEntry", padding=9, fieldbackground=colors["card"],
                         foreground=colors["text"])
-        style.configure("TCombobox", padding=6, fieldbackground=colors["card"],
+        style.configure("TCombobox", padding=8, fieldbackground=colors["card"],
                         foreground=colors["text"])
-        style.configure("Treeview", rowheight=32, font=("Segoe UI", 9),
+        style.configure("Treeview", rowheight=38, font=("Segoe UI", 11),
                         background=colors["card"], fieldbackground=colors["card"],
                         foreground=colors["text"])
         style.map("Treeview", background=[("selected", colors["accent"])],
                   foreground=[("selected", "white")])
-        style.configure("Treeview.Heading", font=("Segoe UI", 9, "bold"),
-                        background=colors["bg"], foreground=colors["text"], padding=(8, 8))
+        style.configure("Treeview.Heading", font=("Segoe UI", 11, "bold"),
+                        background=colors["bg"], foreground=colors["text"], padding=(10, 11))
         style.map("Treeview.Heading", background=[("active", colors["border"])])
         style.configure("TNotebook", background=colors["bg"], borderwidth=0)
-        style.configure("TNotebook.Tab", padding=(14, 8), font=("Segoe UI", 9))
+        style.configure("TNotebook.Tab", padding=(18, 11), font=("Segoe UI", 11, "bold"))
         style.map("TNotebook.Tab", background=[("selected", colors["card"])])
 
     def login(self):
@@ -138,20 +145,20 @@ class HotelApp(tk.Tk):
         brand.grid(row=0, column=0, columnspan=2, sticky="w", pady=(0, 15))
         if self.logo_image:
             tk.Label(brand, image=self.logo_image, bg=colors["card"]).pack(side="left", padx=(0, 12))
-        tk.Label(brand, text="Welcome back", font=("Segoe UI", 23, "bold"),
+        tk.Label(brand, text="Welcome back", font=("Segoe UI", 25, "bold"),
                  bg=colors["card"], fg=colors["text"]).pack(side="left")
         tk.Frame(frame, bg=colors["accent"], height=4).grid(
             row=1, column=0, columnspan=2, sticky="ew", pady=(0, 18)
         )
         tk.Label(frame, text=self.db.setting("hotel_name"),
-                 font=("Segoe UI", 10), bg=colors["card"], fg=colors["muted"]).grid(
+                 font=("Segoe UI", 12), bg=colors["card"], fg=colors["muted"]).grid(
                      row=2, column=0, columnspan=2, sticky="w", pady=(3, 20)
                  )
-        tk.Label(frame, text="USERNAME", font=("Segoe UI", 8, "bold"),
+        tk.Label(frame, text="USERNAME", font=("Segoe UI", 10, "bold"),
                  bg=colors["card"], fg=colors["muted"]).grid(row=3, column=0, columnspan=2, sticky="w")
         username = ttk.Entry(frame, width=34)
         username.grid(row=4, column=0, columnspan=2, sticky="ew", pady=(5, 14))
-        tk.Label(frame, text="PASSWORD", font=("Segoe UI", 8, "bold"),
+        tk.Label(frame, text="PASSWORD", font=("Segoe UI", 10, "bold"),
                  bg=colors["card"], fg=colors["muted"]).grid(row=5, column=0, columnspan=2, sticky="w")
         password = ttk.Entry(frame, width=34, show="*")
         password.grid(row=6, column=0, columnspan=2, sticky="ew", pady=(5, 4))
@@ -183,7 +190,7 @@ class HotelApp(tk.Tk):
         self.columnconfigure(0, weight=0)
         self.columnconfigure(1, weight=1)
         self.rowconfigure(0, weight=1)
-        nav = tk.Frame(self, bg=colors["primary"], width=238)
+        nav = tk.Frame(self, bg=colors["primary"], width=270)
         nav.grid(row=0, column=0, sticky="nsew")
         nav.grid_propagate(False)
         brand = tk.Frame(nav, bg=colors["primary"])
@@ -193,10 +200,10 @@ class HotelApp(tk.Tk):
         if self.logo_image:
             tk.Label(brand, image=self.logo_image, bg=colors["primary"]).pack(side="left", padx=(0, 10))
         tk.Label(brand, text=self.db.setting("hotel_name"), fg="white", bg=colors["primary"],
-                 font=("Segoe UI", 14, "bold"), wraplength=145 if self.logo_image else 200,
+                 font=("Segoe UI", 16, "bold"), wraplength=165 if self.logo_image else 230,
                  justify="left").pack(side="left", fill="x", expand=True)
         tk.Label(nav, text="HOTEL OPERATIONS", fg="#b9c9d8", bg=colors["primary"],
-                 font=("Segoe UI", 8, "bold")).pack(anchor="w", padx=21, pady=(0, 22))
+                 font=("Segoe UI", 10, "bold")).pack(anchor="w", padx=21, pady=(0, 22))
         groups = [
             ("OVERVIEW", [("Dashboard", self.dashboard)]),
             ("GUEST MANAGEMENT", [("Guests", self.guests), ("Bookings", self.bookings)]),
@@ -235,9 +242,9 @@ class HotelApp(tk.Tk):
             expanded = group_name in ("OVERVIEW", "FINANCIAL MANAGEMENT")
             group_button = tk.Button(
                 nav, text=f"{'v' if expanded else '>'}  {group_name}",
-                anchor="w", padx=16, pady=6, bd=0, fg="#c8d3c9",
+                anchor="w", padx=16, pady=9, bd=0, fg="#c8d3c9",
                 bg=colors["primary"], activebackground=colors["primary"],
-                activeforeground="white", font=("Segoe UI", 8, "bold"),
+                activeforeground="white", font=("Segoe UI", 10, "bold"),
                 cursor="hand2", command=lambda name=group_name: self.toggle_nav_group(name),
             )
             group_button.pack(fill="x", padx=8, pady=(6, 1))
@@ -249,10 +256,10 @@ class HotelApp(tk.Tk):
                 links.pack(fill="x")
             for text, command in visible_items:
                 button = tk.Button(
-                    links, text=text, anchor="w", padx=22, pady=6, bd=0,
+                    links, text=text, anchor="w", padx=22, pady=9, bd=0,
                     fg="white", bg=colors["primary"],
                     activebackground=colors["accent"], activeforeground="white",
-                    font=("Segoe UI", 10), cursor="hand2",
+                    font=("Segoe UI", 12, "bold"), cursor="hand2",
                     command=lambda label=text, action=command: self.show_page(label, action),
                 )
                 button.pack(fill="x", padx=10, pady=1)
@@ -263,33 +270,43 @@ class HotelApp(tk.Tk):
         account.pack(side="bottom", fill="x", padx=18, pady=16)
         tk.Frame(account, bg=colors["border"], height=1).pack(fill="x", pady=(0, 12))
         tk.Label(account, text=self.user["full_name"], fg="white", bg=colors["primary"],
-                 font=("Segoe UI", 10, "bold"), anchor="w").pack(fill="x")
+                 font=("Segoe UI", 12, "bold"), anchor="w").pack(fill="x")
         tk.Label(account, text=role, fg="#b9c9d8", bg=colors["primary"],
-                 font=("Segoe UI", 9), anchor="w").pack(fill="x", pady=(2, 8))
+                 font=("Segoe UI", 11), anchor="w").pack(fill="x", pady=(3, 10))
         tk.Button(account, text="Sign out", anchor="w", padx=0, pady=6, bd=0,
                   fg="#ffd2d2", bg=colors["primary"], activebackground=colors["primary"],
-                  activeforeground="white", font=("Segoe UI", 9), cursor="hand2",
+                  activeforeground="white", font=("Segoe UI", 11, "bold"), cursor="hand2",
                   command=self.logout).pack(fill="x")
 
         main = tk.Frame(self, bg=colors["bg"])
         main.grid(row=0, column=1, sticky="nsew")
         main.rowconfigure(1, weight=1)
         main.columnconfigure(0, weight=1)
-        topbar = tk.Frame(main, bg=colors["card"], height=58)
+        topbar = tk.Frame(main, bg=colors["card"], height=64)
         topbar.grid(row=0, column=0, sticky="ew")
         topbar.grid_propagate(False)
         tk.Button(
             topbar, text="Menu", command=lambda: nav.grid() if not nav.winfo_ismapped() else nav.grid_remove(),
-            bd=0, padx=12, pady=6, bg=colors["card"], fg=colors["text"],
+            bd=0, padx=14, pady=8, bg=colors["card"], fg=colors["text"],
             activebackground=colors["border"], cursor="hand2",
+            font=("Segoe UI", 11, "bold"),
         ).pack(side="left", padx=(14, 4))
         tk.Label(topbar, text="Front desk & operations", bg=colors["card"],
-                 fg=colors["text"], font=("Segoe UI", 10, "bold")).pack(
+                 fg=colors["text"], font=("Segoe UI", 12, "bold")).pack(
                      side="left", padx=8
                  )
+        ttk.Button(
+            topbar, text="Check for Updates",
+            command=lambda: self.check_for_updates(manual=True),
+        ).pack(side="left", padx=(14, 4))
         tk.Label(topbar, text=datetime.now().strftime("%a, %d %b %Y"),
                  bg=colors["card"], fg=colors["muted"],
-                 font=("Segoe UI", 9)).pack(side="right", padx=26)
+                 font=("Segoe UI", 11)).pack(side="right", padx=26)
+        self.update_status_var = tk.StringVar(value="")
+        tk.Label(
+            topbar, textvariable=self.update_status_var, bg=colors["card"],
+            fg=colors["muted"], font=("Segoe UI", 10), anchor="e",
+        ).pack(side="right", padx=(0, 10))
         content = tk.Frame(main, bg=colors["bg"])
         content.grid(row=1, column=0, sticky="nsew")
         content.rowconfigure(0, weight=1)
@@ -297,6 +314,111 @@ class HotelApp(tk.Tk):
         self.content = content
         self.page_actions = {}
         self.show_page("Dashboard", self.dashboard)
+        self.after(1200, self.check_for_updates)
+
+    def check_for_updates(self, manual=False):
+        if self.update_check_in_progress:
+            if manual:
+                self.update_status_var.set("Update check already running.")
+            return
+        if not manual:
+            previous = self.db.setting("last_update_check")
+            if previous:
+                try:
+                    checked_at = datetime.fromisoformat(previous)
+                except ValueError:
+                    checked_at = None
+                if checked_at and datetime.now() - checked_at < timedelta(hours=24):
+                    return
+
+        self.update_check_in_progress = True
+        self.update_status_var.set("Checking for updates...")
+        Thread(
+            target=self._fetch_updates,
+            args=(manual,),
+            daemon=True,
+        ).start()
+        self.after(150, self._poll_update_results)
+
+    def _fetch_updates(self, manual):
+        try:
+            release = fetch_newer_release(APP_VERSION)
+        except (HTTPException, OSError, ValueError) as exc:
+            self.update_result_queue.put((manual, None, str(exc)))
+        else:
+            self.update_result_queue.put((manual, release, None))
+
+    def _poll_update_results(self):
+        try:
+            manual, release, error = self.update_result_queue.get_nowait()
+        except Empty:
+            self.after(150, self._poll_update_results)
+            return
+
+        self.update_check_in_progress = False
+        if error is not None:
+            self.update_status_var.set("Update check failed. Click to retry.")
+            if manual:
+                messagebox.showerror("Update check failed", error)
+            return
+
+        check_time_error = None
+        try:
+            self.db.conn.execute(
+                """INSERT INTO settings(key,value) VALUES ('last_update_check',?)
+                   ON CONFLICT(key) DO UPDATE SET value=excluded.value""",
+                (datetime.now().isoformat(timespec="seconds"),),
+            )
+            self.db.conn.commit()
+        except sqlite3.Error as exc:
+            self.db.conn.rollback()
+            check_time_error = str(exc)
+        check_time_note = (
+            ""
+            if check_time_error is None
+            else f" Update-check time could not be saved: {check_time_error}"
+        )
+
+        if not release:
+            self.update_status_var.set(
+                f"You're up to date.{check_time_note}"
+            )
+            if manual:
+                messagebox.showinfo(
+                    "No updates",
+                    f"You are using the latest available version.{check_time_note}",
+                )
+            return
+
+        tag = release["tag_name"]
+        name = release.get("name") or tag
+        open_release = messagebox.askyesno(
+            "Update available",
+            f"{name} ({tag}) is available.\n\n"
+            "Open the official GitHub release page to review and download it? "
+            "The app will not install the update automatically.",
+        )
+        if not open_release:
+            self.update_status_var.set(f"Update available: {tag}.{check_time_note}")
+            return
+        try:
+            opened = webbrowser.open(release_page_url(tag), new=2)
+        except (OSError, webbrowser.Error) as exc:
+            self.update_status_var.set(
+                f"Could not open the release page.{check_time_note}"
+            )
+            messagebox.showerror("Could not open release page", str(exc))
+            return
+        if not opened:
+            self.update_status_var.set(
+                f"Could not open the release page.{check_time_note}"
+            )
+            messagebox.showerror(
+                "Could not open release page",
+                "Open https://github.com/derycode50/hotel-pos/releases to download the update.",
+            )
+            return
+        self.update_status_var.set(f"Opened release page for {tag}.{check_time_note}")
 
     def toggle_nav_group(self, group_name):
         group = self.nav_groups[group_name]
@@ -363,8 +485,8 @@ class HotelApp(tk.Tk):
     def page_title(self, text):
         colors = self.colors()
         heading = tk.Frame(self.content, bg=colors["bg"])
-        heading.pack(fill="x", padx=26, pady=(20, 10))
-        tk.Label(heading, text=text, font=("Segoe UI", 21, "bold"),
+        heading.pack(fill="x", padx=28, pady=(24, 14))
+        tk.Label(heading, text=text, font=("Segoe UI", 25, "bold"),
                  bg=colors["bg"], fg=colors["text"]).pack(anchor="w")
 
     def logout(self):
@@ -394,12 +516,12 @@ class HotelApp(tk.Tk):
         ).fetchone()[0]
 
         header = tk.Frame(self.content, bg=colors["bg"])
-        header.pack(fill="x", padx=25, pady=(16, 8))
-        tk.Label(header, text="Dashboard", font=("Segoe UI", 21, "bold"),
+        header.pack(fill="x", padx=28, pady=(20, 10))
+        tk.Label(header, text="Dashboard", font=("Segoe UI", 25, "bold"),
                  bg=colors["bg"], fg=colors["text"]).pack(side="left")
         tk.Label(header, text=datetime.now().strftime("%A, %d %B %Y"),
-                 font=("Segoe UI", 10), bg=colors["bg"], fg=colors["muted"]).pack(
-                     side="right", pady=8
+                 font=("Segoe UI", 12), bg=colors["bg"], fg=colors["muted"]).pack(
+                     side="right", pady=10
                  )
 
         missing_profile = [
@@ -413,14 +535,14 @@ class HotelApp(tk.Tk):
             setup = tk.Frame(self.content, bg="#fff5df", highlightbackground="#f0d59a", highlightthickness=1)
             setup.pack(fill="x", padx=25, pady=(10, 2))
             tk.Label(setup, text="Complete your business profile",
-                     bg="#fff5df", fg="#6f5011", font=("Segoe UI", 10, "bold")).pack(side="left", padx=12, pady=10)
+                     bg="#fff5df", fg="#6f5011", font=("Segoe UI", 12, "bold")).pack(side="left", padx=14, pady=12)
             tk.Label(setup, text="Add " + ", ".join(missing_profile),
-                     bg="#fff5df", fg="#6f5011", font=("Segoe UI", 9)).pack(side="left")
+                     bg="#fff5df", fg="#6f5011", font=("Segoe UI", 11)).pack(side="left")
             ttk.Button(setup, text="Set up profile", command=self.settings).pack(side="right", padx=10, pady=5)
 
         quick_actions = tk.Frame(self.content, bg=colors["bg"])
         quick_actions.pack(fill="x", padx=23, pady=(8, 2))
-        tk.Label(quick_actions, text="QUICK ACTIONS", font=("Segoe UI", 8, "bold"),
+        tk.Label(quick_actions, text="QUICK ACTIONS", font=("Segoe UI", 10, "bold"),
                  bg=colors["bg"], fg=colors["muted"]).pack(side="left", padx=(2, 8))
         actions = [
             ("New Booking", "Bookings", "new_booking", self.bookings),
@@ -465,14 +587,14 @@ class HotelApp(tk.Tk):
             tk.Frame(card, bg=colors["accent"], height=3).pack(fill="x")
             top = tk.Frame(card, bg=colors["card"])
             top.pack(fill="x", padx=10, pady=(7, 0))
-            tk.Label(top, text=icon, font=("Segoe UI", 9, "bold"),
-                     bg=colors["primary"], fg="white", width=2, pady=2).pack(side="left")
-            tk.Label(top, text=label, font=("Segoe UI", 8, "bold"),
-                     bg=colors["card"], fg=colors["muted"]).pack(side="left", padx=6)
-            tk.Label(card, text=str(value), font=("Segoe UI", 15, "bold"),
-                     bg=colors["card"], fg=colors["text"]).pack(anchor="w", padx=10, pady=(2, 0))
-            tk.Label(card, text=note, font=("Segoe UI", 7),
-                     bg=colors["card"], fg=colors["muted"]).pack(anchor="w", padx=10, pady=(0, 7))
+            tk.Label(top, text=icon, font=("Segoe UI", 10, "bold"),
+                     bg=colors["primary"], fg="white", width=2, pady=3).pack(side="left")
+            tk.Label(top, text=label, font=("Segoe UI", 10, "bold"),
+                     bg=colors["card"], fg=colors["muted"]).pack(side="left", padx=7)
+            tk.Label(card, text=str(value), font=("Segoe UI", 17, "bold"),
+                     bg=colors["card"], fg=colors["text"]).pack(anchor="w", padx=12, pady=(3, 0))
+            tk.Label(card, text=note, font=("Segoe UI", 10),
+                     bg=colors["card"], fg=colors["muted"]).pack(anchor="w", padx=12, pady=(0, 9))
 
         middle = tk.Frame(self.content, bg=colors["bg"])
         middle.pack(fill="x", padx=25, pady=(7, 4))
@@ -480,7 +602,7 @@ class HotelApp(tk.Tk):
         trend_panel.pack(side="left", fill="both", expand=True, padx=(0, 8))
         chart_header = tk.Frame(trend_panel, bg=colors["card"])
         chart_header.pack(fill="x", padx=14, pady=(9, 2))
-        tk.Label(chart_header, text="Performance trends", font=("Segoe UI", 11, "bold"),
+        tk.Label(chart_header, text="Performance trends", font=("Segoe UI", 14, "bold"),
                  bg=colors["card"], fg=colors["text"]).pack(side="left")
         chart_mode = tk.StringVar(value="Revenue - 7 days")
         chart_picker = ttk.Combobox(
@@ -578,7 +700,7 @@ class HotelApp(tk.Tk):
                 chart.create_text(
                     max(chart.winfo_width(), 360) / 2, 80,
                     text="No activity recorded for this period",
-                    fill=colors["muted"], font=("Segoe UI", 10),
+                    fill=colors["muted"], font=("Segoe UI", 11),
                 )
                 return
             width = max(chart.winfo_width(), 360)
@@ -598,7 +720,7 @@ class HotelApp(tk.Tk):
                 if len(labels) <= 10 or index % 5 == 0 or index == len(labels) - 1:
                     chart.create_text(
                         x + bar_width / 2, 146, text=label,
-                        fill=colors["muted"], font=("Segoe UI", 8),
+                        fill=colors["muted"], font=("Segoe UI", 10),
                     )
 
         def update_chart(_event=None):
@@ -610,31 +732,31 @@ class HotelApp(tk.Tk):
         chart_picker.bind("<<ComboboxSelected>>", update_chart)
         chart.after_idle(update_chart)
 
-        activity_panel = tk.Frame(middle, bg=colors["card"], width=310,
+        activity_panel = tk.Frame(middle, bg=colors["card"], width=340,
                                   highlightbackground=colors["border"], highlightthickness=1)
         activity_panel.pack(side="right", fill="both")
         activity_panel.pack_propagate(False)
-        tk.Label(activity_panel, text="Operations", font=("Segoe UI", 11, "bold"),
+        tk.Label(activity_panel, text="Operations", font=("Segoe UI", 14, "bold"),
                  bg=colors["card"], fg=colors["text"]).pack(anchor="w", padx=14, pady=(10, 8))
         for label, count in (("Rooms needing cleaning", dirty_rooms), ("Open maintenance requests", maintenance)):
             row = tk.Frame(activity_panel, bg=colors["card"])
             row.pack(fill="x", padx=14, pady=5)
             tk.Label(row, text=label, bg=colors["card"], fg=colors["muted"],
-                     font=("Segoe UI", 9)).pack(side="left")
+                     font=("Segoe UI", 11)).pack(side="left")
             tk.Label(row, text=str(count), bg=colors["card"], fg=colors["accent"],
-                     font=("Segoe UI", 11, "bold")).pack(side="right")
+                     font=("Segoe UI", 13, "bold")).pack(side="right")
         tk.Label(activity_panel, text="Outstanding balance",
-                 bg=colors["card"], fg=colors["muted"], font=("Segoe UI", 9)).pack(anchor="w", padx=14, pady=(9, 0))
+                 bg=colors["card"], fg=colors["muted"], font=("Segoe UI", 11)).pack(anchor="w", padx=14, pady=(10, 0))
         tk.Label(activity_panel, text=f"{currency} {stats['outstanding']:,.0f}",
-                 bg=colors["card"], fg=colors["text"], font=("Segoe UI", 15, "bold")).pack(anchor="w", padx=14, pady=(1, 10))
+                 bg=colors["card"], fg=colors["text"], font=("Segoe UI", 17, "bold")).pack(anchor="w", padx=14, pady=(2, 12))
 
         rows = conn.execute(
             """SELECT b.booking_ref,g.full_name,r.room_number,b.arrival_date,b.departure_date,b.status
                FROM bookings b JOIN guests g ON g.id=b.guest_id LEFT JOIN rooms r ON r.id=b.room_id
                ORDER BY b.id DESC LIMIT 12"""
         ).fetchall()
-        tk.Label(self.content, text="Recent bookings", font=("Segoe UI", 12, "bold"),
-                 bg=colors["bg"], fg=colors["text"]).pack(anchor="w", padx=25, pady=(8, 0))
+        tk.Label(self.content, text="Recent bookings", font=("Segoe UI", 15, "bold"),
+                 bg=colors["bg"], fg=colors["text"]).pack(anchor="w", padx=28, pady=(10, 0))
         if rows:
             self.table(
                 ("booking_ref", "full_name", "room_number", "arrival_date", "departure_date", "status"),
@@ -643,7 +765,7 @@ class HotelApp(tk.Tk):
         else:
             tk.Label(
                 self.content, text="No bookings yet. Create a reservation to get started.",
-                font=("Segoe UI", 9), bg=colors["bg"], fg=colors["muted"],
+                font=("Segoe UI", 11), bg=colors["bg"], fg=colors["muted"],
             ).pack(anchor="w", padx=26, pady=10)
 
     def rooms(self):
@@ -1400,7 +1522,7 @@ h1{{font-size:23px;margin:0 0 8px}} .muted{{color:#637386;line-height:1.55}}
         ttk.Entry(filters, textvariable=end_var, width=14).pack(side="left", padx=(0, 12))
         balance_status = tk.Label(
             balance_tab, anchor="w", bg=colors["bg"], fg=colors["text"],
-            font=("Segoe UI", 9, "bold"),
+            font=("Segoe UI", 11, "bold"),
         )
         balance_status.pack(fill="x", padx=10, pady=(0, 6))
         balance_columns = (
@@ -1580,17 +1702,17 @@ h1{{font-size:23px;margin:0 0 8px}} .muted{{color:#637386;line-height:1.55}}
         panel.pack(fill="x", padx=26, pady=10)
         tk.Label(
             panel, text="Open your website's admin dashboard",
-            font=("Segoe UI", 13, "bold"), bg=colors["card"], fg=colors["text"],
+            font=("Segoe UI", 16, "bold"), bg=colors["card"], fg=colors["text"],
         ).pack(anchor="w", padx=20, pady=(18, 5))
         tk.Label(
             panel,
             text="Enter the admin login address. Sign in on the website; this app does not store website passwords.",
-            font=("Segoe UI", 9), bg=colors["card"], fg=colors["muted"],
+            font=("Segoe UI", 11), bg=colors["card"], fg=colors["muted"],
         ).pack(anchor="w", padx=20, pady=(0, 14))
         url_var = tk.StringVar(value=self.db.setting("website_admin_url"))
         url_entry = ttk.Entry(panel, textvariable=url_var)
         url_entry.pack(fill="x", padx=20, pady=(0, 14))
-        status = tk.Label(panel, text="", font=("Segoe UI", 9),
+        status = tk.Label(panel, text="", font=("Segoe UI", 11),
                           bg=colors["card"], fg=colors["muted"])
         status.pack(anchor="w", padx=20, pady=(0, 10))
 

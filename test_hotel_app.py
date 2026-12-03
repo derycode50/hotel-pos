@@ -1,8 +1,10 @@
 import os
+import sqlite3
 import tempfile
 import tkinter as tk
 import unittest
 from datetime import date, timedelta
+from decimal import Decimal
 
 from PIL import Image
 
@@ -199,6 +201,119 @@ class HotelBusinessTests(unittest.TestCase):
 
         with self.assertRaises(ValueError):
             self.db.record_payment(booking_id, self.admin_id, 0, "Cash")
+
+    def test_audit_logging_does_not_commit_a_caller_transaction(self):
+        self.db.conn.execute("BEGIN")
+
+        self.db.log(self.admin_id, "TEST_TRANSACTION", "must roll back")
+        self.db.conn.rollback()
+
+        self.assertEqual(self.db.conn.execute(
+            "SELECT COUNT(*) FROM audit_logs WHERE action='TEST_TRANSACTION'"
+        ).fetchone()[0], 0)
+
+    def test_booking_failure_rolls_back_audit_and_business_records(self):
+        self.db.conn.execute(
+            """CREATE TRIGGER reject_room_reservation
+               BEFORE UPDATE OF status ON rooms
+               BEGIN SELECT RAISE(ABORT, 'reservation rejected'); END"""
+        )
+        self.db.conn.commit()
+        arrival = date.today().isoformat()
+        departure = (date.today() + timedelta(days=1)).isoformat()
+
+        with self.assertRaises(sqlite3.IntegrityError):
+            self.db.create_booking(
+                self.guest_id, self.room_type_id, self.room_id,
+                arrival, departure, 0, 1000, self.admin_id,
+            )
+
+        self.assertEqual(self.db.conn.execute("SELECT COUNT(*) FROM bookings").fetchone()[0], 0)
+        self.assertEqual(self.db.conn.execute("SELECT COUNT(*) FROM payments").fetchone()[0], 0)
+        self.assertEqual(self.db.conn.execute("SELECT COUNT(*) FROM audit_logs").fetchone()[0], 0)
+        room = self.db.conn.execute("SELECT status FROM rooms WHERE id=?", (self.room_id,)).fetchone()
+        self.assertEqual(room["status"], "Available")
+
+    def test_booking_rejects_negative_or_excessive_deposits(self):
+        arrival = date.today().isoformat()
+        departure = (date.today() + timedelta(days=1)).isoformat()
+
+        for deposit in (-1, 80001):
+            with self.subTest(deposit=deposit):
+                with self.assertRaises(ValueError):
+                    self.db.create_booking(
+                        self.guest_id, self.room_type_id, self.room_id,
+                        arrival, departure, 0, deposit, self.admin_id,
+                    )
+
+        self.assertEqual(self.db.conn.execute("SELECT COUNT(*) FROM bookings").fetchone()[0], 0)
+
+    def test_checkout_rounds_tax_and_total_to_currency_minor_units(self):
+        self.db.conn.execute(
+            "UPDATE room_types SET base_price=100.05 WHERE id=?", (self.room_type_id,)
+        )
+        self.db.conn.execute("UPDATE settings SET value='10' WHERE key='tax_rate'")
+        self.db.conn.commit()
+        arrival = date.today().isoformat()
+        departure = (date.today() + timedelta(days=1)).isoformat()
+        booking_id, _ = self.db.create_booking(
+            self.guest_id, self.room_type_id, self.room_id,
+            arrival, departure, 0, 0, self.admin_id,
+        )
+
+        result = self.db.checkout(booking_id, self.admin_id, 110.05, "Cash")
+
+        self.assertEqual(result["subtotal"], Decimal("100.05"))
+        self.assertEqual(result["tax"], Decimal("10.00"))
+        self.assertEqual(result["total"], Decimal("110.05"))
+
+    def test_booking_payment_and_invoice_post_balanced_ledger_entries(self):
+        self.db.conn.execute(
+            "UPDATE room_types SET base_price=1000.05 WHERE id=?", (self.room_type_id,)
+        )
+        self.db.conn.execute("UPDATE settings SET value='10' WHERE key='tax_rate'")
+        self.db.conn.commit()
+        arrival = date.today().isoformat()
+        departure = (date.today() + timedelta(days=1)).isoformat()
+        booking_id, _ = self.db.create_booking(
+            self.guest_id, self.room_type_id, self.room_id,
+            arrival, departure, 0, 25, self.admin_id,
+        )
+
+        result = self.db.checkout(booking_id, self.admin_id, 1075.05, "Cash")
+
+        self.assertEqual(result["total"], Decimal("1100.05"))
+        entries = self.db.conn.execute(
+            """SELECT e.source_type,SUM(l.debit_cents) debits,SUM(l.credit_cents) credits
+               FROM journal_entries e JOIN journal_lines l ON l.entry_id=e.id
+               WHERE e.booking_id=? GROUP BY e.id""",
+            (booking_id,),
+        ).fetchall()
+        self.assertEqual({entry["source_type"] for entry in entries}, {"payment", "invoice"})
+        for entry in entries:
+            self.assertEqual(entry["debits"], entry["credits"])
+
+        trial_balance = self.db.trial_balance()
+        self.assertEqual(trial_balance["total_debits"], trial_balance["total_credits"])
+        balances = {account["code"]: account for account in trial_balance["accounts"]}
+        self.assertEqual(balances["1000"]["debit_balance"], Decimal("1100.05"))
+        self.assertEqual(balances["4000"]["credit_balance"], Decimal("1000.05"))
+        self.assertEqual(balances["2200"]["credit_balance"], Decimal("100.00"))
+        self.assertEqual(self.db.accounting_coverage(), {
+            "unposted_payments": 0,
+            "unposted_invoices": 0,
+        })
+
+    def test_unbalanced_journal_is_rejected_without_writing(self):
+        with self.assertRaises(ValueError):
+            self.db.post_journal_entry(
+                "manual", 1, None, "Invalid unbalanced entry",
+                [("1000", 10, 0), ("4000", 0, 9)], self.admin_id,
+            )
+
+        self.assertEqual(self.db.conn.execute(
+            "SELECT COUNT(*) FROM journal_entries WHERE source_type='manual'"
+        ).fetchone()[0], 0)
 
 
 if __name__ == "__main__":

@@ -53,4 +53,8 @@ The executable is created in `dist\DerycodeHotel.exe`.
 
 Use **Database Backup** in the application to create or restore SQLite backups. Restore requires confirmation and validates backup integrity first.
 
-The operational database is stored at `hotel.db` beside `main.py`.
+The operational database is stored at `hotel.db` beside `main.py`. SQLite uses write-ahead logging and full synchronous durability; create backups through the application so active database changes are captured consistently.
+
+## Accounting ledger foundation
+
+New booking deposits, payments, and checkout invoices are posted as balanced, immutable journal entries. `Database.trial_balance()` returns the ledger totals, and `Database.accounting_coverage()` reports completed payments and invoices that have no journal entry. Existing financial records are preserved but are not automatically backfilled; reconcile legacy transactions and establish opening balances before using this ledger as a complete financial statement.

@@ -20,9 +20,12 @@ def money(value):
 class Database:
     def __init__(self, path=DB_PATH):
         self.path = path
-        self.conn = sqlite3.connect(path)
+        self.conn = sqlite3.connect(path, timeout=30)
         self.conn.row_factory = sqlite3.Row
         self.conn.execute("PRAGMA foreign_keys = ON")
+        self.conn.execute("PRAGMA busy_timeout = 30000")
+        self.conn.execute("PRAGMA journal_mode = WAL")
+        self.conn.execute("PRAGMA synchronous = FULL")
         self.init_schema()
 
     def init_schema(self):
@@ -174,9 +177,56 @@ class Database:
             details TEXT,
             created_at TEXT NOT NULL
         );
+        CREATE TABLE IF NOT EXISTS accounts (
+            code TEXT PRIMARY KEY,
+            name TEXT NOT NULL,
+            account_type TEXT NOT NULL CHECK(
+                account_type IN ('Asset','Liability','Equity','Revenue','Expense')
+            ),
+            active INTEGER NOT NULL DEFAULT 1
+        );
+        CREATE TABLE IF NOT EXISTS journal_entries (
+            id INTEGER PRIMARY KEY,
+            entry_number TEXT NOT NULL UNIQUE,
+            source_type TEXT NOT NULL,
+            source_id INTEGER NOT NULL,
+            booking_id INTEGER REFERENCES bookings(id),
+            description TEXT NOT NULL,
+            posted_at TEXT NOT NULL,
+            posted_by INTEGER REFERENCES users(id),
+            debit_total_cents INTEGER NOT NULL CHECK(debit_total_cents > 0),
+            credit_total_cents INTEGER NOT NULL
+                CHECK(credit_total_cents = debit_total_cents),
+            UNIQUE(source_type, source_id)
+        );
+        CREATE TABLE IF NOT EXISTS journal_lines (
+            id INTEGER PRIMARY KEY,
+            entry_id INTEGER NOT NULL REFERENCES journal_entries(id),
+            account_code TEXT NOT NULL REFERENCES accounts(code),
+            debit_cents INTEGER NOT NULL DEFAULT 0 CHECK(debit_cents >= 0),
+            credit_cents INTEGER NOT NULL DEFAULT 0 CHECK(credit_cents >= 0),
+            CHECK(
+                (debit_cents > 0 AND credit_cents = 0)
+                OR (credit_cents > 0 AND debit_cents = 0)
+            )
+        );
         CREATE INDEX IF NOT EXISTS idx_booking_dates ON bookings(room_id, arrival_date, departure_date);
         CREATE INDEX IF NOT EXISTS idx_payments_booking ON payments(booking_id);
         CREATE INDEX IF NOT EXISTS idx_guest_name ON guests(full_name);
+        CREATE INDEX IF NOT EXISTS idx_journal_lines_account ON journal_lines(account_code);
+        CREATE INDEX IF NOT EXISTS idx_journal_entries_booking ON journal_entries(booking_id);
+        CREATE TRIGGER IF NOT EXISTS prevent_journal_entry_update
+        BEFORE UPDATE ON journal_entries
+        BEGIN SELECT RAISE(ABORT, 'Posted journal entries are immutable.'); END;
+        CREATE TRIGGER IF NOT EXISTS prevent_journal_entry_delete
+        BEFORE DELETE ON journal_entries
+        BEGIN SELECT RAISE(ABORT, 'Posted journal entries cannot be deleted.'); END;
+        CREATE TRIGGER IF NOT EXISTS prevent_journal_line_update
+        BEFORE UPDATE ON journal_lines
+        BEGIN SELECT RAISE(ABORT, 'Posted journal lines are immutable.'); END;
+        CREATE TRIGGER IF NOT EXISTS prevent_journal_line_delete
+        BEFORE DELETE ON journal_lines
+        BEGIN SELECT RAISE(ABORT, 'Posted journal lines cannot be deleted.'); END;
         """)
         self.seed()
         self.conn.commit()
@@ -188,6 +238,17 @@ class Database:
     def seed(self):
         for name in ("Administrator", "Hotel Manager", "Receptionist", "Cashier", "Housekeeping Staff"):
             self.conn.execute("INSERT OR IGNORE INTO roles(name) VALUES (?)", (name,))
+        self.conn.executemany(
+            """INSERT OR IGNORE INTO accounts(code,name,account_type) VALUES (?,?,?)""",
+            (
+                ("1000", "Payment clearing", "Asset"),
+                ("1100", "Accounts receivable", "Asset"),
+                ("2100", "Guest deposits", "Liability"),
+                ("2200", "Tax payable", "Liability"),
+                ("4000", "Accommodation revenue", "Revenue"),
+                ("4100", "Hotel services revenue", "Revenue"),
+            ),
+        )
         admin = self.conn.execute("SELECT id FROM users WHERE username='admin'").fetchone()
         if not admin:
             role = self.conn.execute("SELECT id FROM roles WHERE name='Administrator'").fetchone()
@@ -238,11 +299,191 @@ class Database:
             )
 
     def log(self, user_id, action, details=""):
+        transaction_active = self.conn.in_transaction
         self.conn.execute(
             "INSERT INTO audit_logs(user_id,action,details,created_at) VALUES (?,?,?,?)",
             (user_id, action, details, datetime.now().isoformat(timespec="seconds")),
         )
-        self.conn.commit()
+        if not transaction_active:
+            self.conn.commit()
+
+    @staticmethod
+    def _cents(value):
+        amount = money(value)
+        if not amount.is_finite():
+            raise ValueError("Journal amounts must be finite.")
+        return int(amount * 100)
+
+    def post_journal_entry(self, source_type, source_id, booking_id, description,
+                           lines, user_id, posted_at=None):
+        if not source_type or not description:
+            raise ValueError("Journal source and description are required.")
+        normalized_lines = []
+        total_debits = 0
+        total_credits = 0
+        for account_code, debit, credit in lines:
+            debit_cents = self._cents(debit)
+            credit_cents = self._cents(credit)
+            if (debit_cents > 0) == (credit_cents > 0):
+                raise ValueError("Each journal line must contain either a debit or a credit.")
+            account = self.conn.execute(
+                "SELECT active FROM accounts WHERE code=?", (account_code,)
+            ).fetchone()
+            if not account or not account["active"]:
+                raise ValueError(f"Account {account_code} is missing or inactive.")
+            normalized_lines.append((account_code, debit_cents, credit_cents))
+            total_debits += debit_cents
+            total_credits += credit_cents
+        if len(normalized_lines) < 2 or total_debits == 0 or total_debits != total_credits:
+            raise ValueError("Journal entry must contain at least two lines with equal debits and credits.")
+
+        timestamp = posted_at or datetime.now().isoformat(timespec="seconds")
+        transaction_active = self.conn.in_transaction
+        if transaction_active:
+            self.conn.execute("SAVEPOINT post_journal_entry")
+        else:
+            self.conn.execute("BEGIN IMMEDIATE")
+        try:
+            existing = self.conn.execute(
+                "SELECT 1 FROM journal_entries WHERE source_type=? AND source_id=?",
+                (source_type, source_id),
+            ).fetchone()
+            if existing:
+                raise ValueError("This source transaction has already been posted.")
+            entry_number = f"JE-{source_type.upper()}-{source_id}"
+            cursor = self.conn.execute(
+                """INSERT INTO journal_entries(
+                       entry_number,source_type,source_id,booking_id,description,posted_at,posted_by,
+                       debit_total_cents,credit_total_cents
+                   ) VALUES (?,?,?,?,?,?,?,?,?)""",
+                (entry_number, source_type, source_id, booking_id, description, timestamp,
+                 user_id, total_debits, total_credits),
+            )
+            self.conn.executemany(
+                """INSERT INTO journal_lines(entry_id,account_code,debit_cents,credit_cents)
+                   VALUES (?,?,?,?)""",
+                [
+                    (cursor.lastrowid, account_code, debit_cents, credit_cents)
+                    for account_code, debit_cents, credit_cents in normalized_lines
+                ],
+            )
+            self.log(user_id, "POST_JOURNAL_ENTRY", entry_number)
+            if transaction_active:
+                self.conn.execute("RELEASE SAVEPOINT post_journal_entry")
+            else:
+                self.conn.commit()
+        except Exception:
+            if transaction_active:
+                self.conn.execute("ROLLBACK TO SAVEPOINT post_journal_entry")
+                self.conn.execute("RELEASE SAVEPOINT post_journal_entry")
+            else:
+                self.conn.rollback()
+            raise
+        return entry_number
+
+    def _account_net_cents(self, account_code, booking_id):
+        row = self.conn.execute(
+            """SELECT COALESCE(SUM(l.debit_cents-l.credit_cents),0)
+               FROM journal_lines l JOIN journal_entries e ON e.id=l.entry_id
+               WHERE l.account_code=? AND e.booking_id=?""",
+            (account_code, booking_id),
+        ).fetchone()
+        return row[0]
+
+    def _post_payment(self, payment_id, booking_id, amount, user_id, description, posted_at):
+        amount_cents = self._cents(amount)
+        receivable_cents = max(0, self._account_net_cents("1100", booking_id))
+        applied_cents = min(amount_cents, receivable_cents)
+        unapplied_cents = amount_cents - applied_cents
+        lines = [("1000", amount, 0)]
+        if applied_cents:
+            lines.append(("1100", 0, money(applied_cents) / 100))
+        if unapplied_cents:
+            lines.append(("2100", 0, money(unapplied_cents) / 100))
+        return self.post_journal_entry(
+            "payment", payment_id, booking_id, description, lines, user_id, posted_at
+        )
+
+    def _post_invoice(self, invoice_id, booking_id, accommodation, services, tax,
+                      total, user_id, posted_at):
+        total_cents = self._cents(total)
+        if total_cents == 0:
+            return None
+        deposit_cents = max(0, -self._account_net_cents("2100", booking_id))
+        applied_deposit_cents = min(total_cents, deposit_cents)
+        lines = [("1100", total, 0)]
+        if self._cents(accommodation):
+            lines.append(("4000", 0, accommodation))
+        if self._cents(services):
+            lines.append(("4100", 0, services))
+        if self._cents(tax):
+            lines.append(("2200", 0, tax))
+        if applied_deposit_cents:
+            applied_deposit = money(applied_deposit_cents) / 100
+            lines.extend((("2100", applied_deposit, 0), ("1100", 0, applied_deposit)))
+        return self.post_journal_entry(
+            "invoice", invoice_id, booking_id, f"Hotel invoice {invoice_id}",
+            lines, user_id, posted_at,
+        )
+
+    def trial_balance(self, start_date=None, end_date=None):
+        date_filters = []
+        params = []
+        if start_date:
+            date_filters.append("substr(e.posted_at,1,10)>=?")
+            params.append(start_date)
+        if end_date:
+            date_filters.append("substr(e.posted_at,1,10)<=?")
+            params.append(end_date)
+        date_filter = " AND ".join(date_filters)
+        if date_filter:
+            date_filter = " AND " + date_filter
+        rows = self.conn.execute(
+            f"""SELECT a.code,a.name,a.account_type,
+                       COALESCE(SUM(CASE WHEN e.id IS NOT NULL THEN l.debit_cents ELSE 0 END),0) AS debits,
+                       COALESCE(SUM(CASE WHEN e.id IS NOT NULL THEN l.credit_cents ELSE 0 END),0) AS credits
+                FROM accounts a
+                LEFT JOIN journal_lines l ON l.account_code=a.code
+                LEFT JOIN journal_entries e ON e.id=l.entry_id{date_filter}
+                GROUP BY a.code,a.name,a.account_type
+                ORDER BY a.code""",
+            params,
+        ).fetchall()
+        accounts = []
+        for row in rows:
+            debits = money(row["debits"]) / 100
+            credits = money(row["credits"]) / 100
+            balance = debits - credits
+            accounts.append({
+                "code": row["code"],
+                "name": row["name"],
+                "account_type": row["account_type"],
+                "debits": debits,
+                "credits": credits,
+                "debit_balance": max(money(0), balance),
+                "credit_balance": max(money(0), -balance),
+            })
+        return {
+            "accounts": accounts,
+            "total_debits": sum((row["debits"] for row in accounts), money(0)),
+            "total_credits": sum((row["credits"] for row in accounts), money(0)),
+        }
+
+    def accounting_coverage(self):
+        unposted_payments = self.conn.execute(
+            """SELECT COUNT(*) FROM payments p
+               LEFT JOIN journal_entries e ON e.source_type='payment' AND e.source_id=p.id
+               WHERE p.status='Completed' AND e.id IS NULL"""
+        ).fetchone()[0]
+        unposted_invoices = self.conn.execute(
+            """SELECT COUNT(*) FROM invoices i
+               LEFT JOIN journal_entries e ON e.source_type='invoice' AND e.source_id=i.id
+               WHERE i.total<>0 AND e.id IS NULL"""
+        ).fetchone()[0]
+        return {
+            "unposted_payments": unposted_payments,
+            "unposted_invoices": unposted_invoices,
+        }
 
     def backup(self, destination):
         os.makedirs(destination, exist_ok=True)
@@ -280,28 +521,32 @@ class Database:
         return f"RCPT-{timestamp}-{booking_id}"
 
     def record_payment(self, booking_id, user_id, amount, payment_method):
-        booking = self.conn.execute(
-            "SELECT guest_id,status FROM bookings WHERE id=?", (booking_id,)
-        ).fetchone()
-        if not booking:
-            raise ValueError("Booking not found.")
-        if booking["status"] in ("Cancelled", "Checked Out"):
-            raise ValueError("Payments cannot be recorded for this booking.")
-        value = money(amount)
-        if not value.is_finite() or value <= 0:
-            raise ValueError("Amount must be greater than zero.")
-        method = payment_method.strip()
-        if not method:
-            raise ValueError("Select a payment method.")
-
-        receipt = self.new_receipt_number(booking_id)
-        created_at = datetime.now().isoformat(timespec="seconds")
-        self.conn.execute("BEGIN")
+        self.conn.execute("BEGIN IMMEDIATE")
         try:
-            self.conn.execute(
+            booking = self.conn.execute(
+                "SELECT guest_id,status FROM bookings WHERE id=?", (booking_id,)
+            ).fetchone()
+            if not booking:
+                raise ValueError("Booking not found.")
+            if booking["status"] in ("Cancelled", "Checked Out"):
+                raise ValueError("Payments cannot be recorded for this booking.")
+            value = money(amount)
+            if not value.is_finite() or value <= 0:
+                raise ValueError("Amount must be greater than zero.")
+            method = (payment_method or "").strip()
+            if not method:
+                raise ValueError("Select a payment method.")
+
+            receipt = self.new_receipt_number(booking_id)
+            created_at = datetime.now().isoformat(timespec="seconds")
+            payment = self.conn.execute(
                 """INSERT INTO payments(receipt_number,booking_id,guest_id,amount,method,kind,
                    status,processed_by,created_at) VALUES (?,?,?,?,?,'Payment','Completed',?,?)""",
                 (receipt, booking_id, booking["guest_id"], float(value), method, user_id, created_at),
+            )
+            self._post_payment(
+                payment.lastrowid, booking_id, value, user_id,
+                f"Payment receipt {receipt}", created_at,
             )
             self.conn.execute(
                 "INSERT INTO audit_logs(user_id,action,details,created_at) VALUES (?,?,?,?)",
@@ -319,29 +564,34 @@ class Database:
         departure_date = date.fromisoformat(departure)
         if departure_date <= arrival_date:
             raise ValueError("Departure date must be after arrival date.")
-        if room_id:
-            if self.booking_overlap(room_id, arrival, departure):
-                raise ValueError("The selected room is already reserved for these dates.")
-        else:
-            available = self.conn.execute(
-                "SELECT id FROM rooms WHERE room_type_id=? AND status='Available'",
-                (room_type_id,),
-            ).fetchall()
-            room_id = None
-            for room in available:
-                if not self.booking_overlap(room["id"], arrival, departure):
-                    room_id = room["id"]
-                    break
-            if not room_id:
-                raise ValueError("No room of this type is available for these dates.")
-        rt = self.conn.execute("SELECT base_price FROM room_types WHERE id=?", (room_type_id,)).fetchone()
-        nights = (departure_date - arrival_date).days
-        gross = money(rt["base_price"]) * nights
-        discount_amount = money(discount)
-        if discount_amount < 0 or discount_amount > gross:
-            raise ValueError("Discount is invalid.")
-        self.conn.execute("BEGIN")
+        self.conn.execute("BEGIN IMMEDIATE")
         try:
+            if room_id:
+                if self.booking_overlap(room_id, arrival, departure):
+                    raise ValueError("The selected room is already reserved for these dates.")
+            else:
+                available = self.conn.execute(
+                    "SELECT id FROM rooms WHERE room_type_id=? AND status='Available'",
+                    (room_type_id,),
+                ).fetchall()
+                room_id = None
+                for room in available:
+                    if not self.booking_overlap(room["id"], arrival, departure):
+                        room_id = room["id"]
+                        break
+                if not room_id:
+                    raise ValueError("No room of this type is available for these dates.")
+            rt = self.conn.execute(
+                "SELECT base_price FROM room_types WHERE id=?", (room_type_id,)
+            ).fetchone()
+            nights = (departure_date - arrival_date).days
+            gross = money(rt["base_price"]) * nights
+            discount_amount = money(discount)
+            if discount_amount < 0 or discount_amount > gross:
+                raise ValueError("Discount is invalid.")
+            deposit_amount = money(deposit)
+            if deposit_amount < 0 or deposit_amount > gross - discount_amount:
+                raise ValueError("Deposit must be between zero and the booking total.")
             ref = f"BK-{datetime.now().strftime('%Y%m%d%H%M%S')}-{guest_id}"
             rate = float(gross - discount_amount)
             cursor = self.conn.execute(
@@ -349,18 +599,22 @@ class Database:
                    departure_date,status,rate,discount,deposit,created_by,created_at)
                    VALUES (?,?,?,?,?,?, 'Confirmed',?,?,?,?,?)""",
                 (ref, guest_id, room_id, room_type_id, arrival, departure,
-                 float(rate), float(discount_amount), float(deposit), user_id,
+                 float(rate), float(discount_amount), float(deposit_amount), user_id,
                  datetime.now().isoformat(timespec="seconds")),
             )
             booking_id = cursor.lastrowid
-            if money(deposit) > 0:
+            if deposit_amount > 0:
                 receipt = self.new_receipt_number(booking_id)
-                self.conn.execute(
+                created_at = datetime.now().isoformat(timespec="seconds")
+                payment = self.conn.execute(
                     """INSERT INTO payments(receipt_number,booking_id,guest_id,amount,method,kind,
                        status,processed_by,created_at) VALUES (?,?,?,?,'Cash','Deposit',
                        'Completed',?,?)""",
-                    (receipt, booking_id, guest_id, float(deposit), user_id,
-                     datetime.now().isoformat(timespec="seconds")),
+                    (receipt, booking_id, guest_id, float(deposit_amount), user_id, created_at),
+                )
+                self._post_payment(
+                    payment.lastrowid, booking_id, deposit_amount, user_id,
+                    f"Booking deposit {receipt}", created_at,
                 )
             self.conn.execute("UPDATE rooms SET status='Reserved' WHERE id=?", (room_id,))
             self.log(user_id, "CREATE_BOOKING", f"Booking {ref}")
@@ -396,49 +650,54 @@ class Database:
             raise
 
     def checkout(self, booking_id, user_id, final_payment, payment_method):
-        booking = self.conn.execute("SELECT * FROM bookings WHERE id=?", (booking_id,)).fetchone()
-        if not booking:
-            raise ValueError("Booking not found.")
-        if self.conn.execute("SELECT id FROM checkouts WHERE booking_id=?", (booking_id,)).fetchone():
-            raise ValueError("This booking is already checked out.")
-        nights = (date.fromisoformat(booking["departure_date"]) -
-                  date.fromisoformat(booking["arrival_date"])).days
-        service_total = self.conn.execute(
-            "SELECT COALESCE(SUM(amount),0) FROM service_charges WHERE booking_id=?", (booking_id,)
-        ).fetchone()[0]
-        accommodation = money(booking["rate"])
-        subtotal = accommodation + money(service_total)
-        tax_rate = money(self.setting("tax_rate")) / money(100)
-        tax = subtotal * tax_rate
-        total = subtotal + tax
-        paid = money(self.conn.execute(
-            "SELECT COALESCE(SUM(amount),0) FROM payments WHERE booking_id=? AND status='Completed'",
-            (booking_id,),
-        ).fetchone()[0])
-        balance_before = total - paid
-        final = money(final_payment)
-        if final < balance_before:
-            raise ValueError(
-                f"Unpaid balance of {self.setting('currency')} {balance_before} must not be silently discarded."
-            )
-        self.conn.execute("BEGIN")
+        self.conn.execute("BEGIN IMMEDIATE")
         try:
-            if final > 0:
-                receipt = self.new_receipt_number(booking_id)
-                self.conn.execute(
-                    """INSERT INTO payments(receipt_number,booking_id,guest_id,amount,method,kind,status,
-                       processed_by,created_at) VALUES (?,?,?,?,?,'Payment','Completed',?,?)""",
-                    (receipt, booking_id, booking["guest_id"], float(final), payment_method,
-                     user_id, datetime.now().isoformat(timespec="seconds")),
+            booking = self.conn.execute(
+                "SELECT * FROM bookings WHERE id=?", (booking_id,)
+            ).fetchone()
+            if not booking:
+                raise ValueError("Booking not found.")
+            if self.conn.execute(
+                "SELECT id FROM checkouts WHERE booking_id=?", (booking_id,)
+            ).fetchone():
+                raise ValueError("This booking is already checked out.")
+            nights = (date.fromisoformat(booking["departure_date"]) -
+                      date.fromisoformat(booking["arrival_date"])).days
+            if nights <= 0:
+                raise ValueError("Booking dates must include at least one night.")
+            service_total = self.conn.execute(
+                "SELECT COALESCE(SUM(amount),0) FROM service_charges WHERE booking_id=?",
+                (booking_id,),
+            ).fetchone()[0]
+            accommodation = money(booking["rate"])
+            subtotal = accommodation + money(service_total)
+            tax_rate = money(self.setting("tax_rate")) / money(100)
+            tax = money(subtotal * tax_rate)
+            total = money(subtotal + tax)
+            paid = money(self.conn.execute(
+                "SELECT COALESCE(SUM(amount),0) FROM payments WHERE booking_id=? AND status='Completed'",
+                (booking_id,),
+            ).fetchone()[0])
+            balance_before = total - paid
+            final = money(final_payment)
+            if final < 0:
+                raise ValueError("Final payment cannot be negative.")
+            method = (payment_method or "").strip()
+            if final > 0 and not method:
+                raise ValueError("Select a payment method.")
+            if final < balance_before:
+                raise ValueError(
+                    f"Unpaid balance of {self.setting('currency')} {balance_before} must not be silently discarded."
                 )
             paid += final
             invoice_number = f"INV-{datetime.now().strftime('%Y%m%d%H%M%S')}"
+            created_at = datetime.now().isoformat(timespec="seconds")
             invoice = self.conn.execute(
                 """INSERT INTO invoices(invoice_number,booking_id,guest_id,subtotal,tax,total,paid,balance,created_at)
                    VALUES (?,?,?,?,?,?,?,?,?)""",
                 (invoice_number, booking_id, booking["guest_id"], float(subtotal), float(tax),
                  float(total), float(paid), float(max(money(0), total-paid)),
-                 datetime.now().isoformat(timespec="seconds")),
+                 created_at),
             )
             self.conn.execute(
                 "INSERT INTO invoice_items(invoice_id,description,quantity,unit_price,amount) VALUES (?,?,?,?,?)",
@@ -448,6 +707,21 @@ class Database:
                 self.conn.execute(
                     "INSERT INTO invoice_items(invoice_id,description,quantity,unit_price,amount) VALUES (?,?,?,?,?)",
                     (invoice.lastrowid, "Additional hotel services", 1, float(service_total), float(service_total)),
+                )
+            self._post_invoice(
+                invoice.lastrowid, booking_id, accommodation, money(service_total),
+                tax, total, user_id, created_at,
+            )
+            if final > 0:
+                receipt = self.new_receipt_number(booking_id)
+                payment = self.conn.execute(
+                    """INSERT INTO payments(receipt_number,booking_id,guest_id,amount,method,kind,status,
+                       processed_by,created_at) VALUES (?,?,?,?,?,'Payment','Completed',?,?)""",
+                    (receipt, booking_id, booking["guest_id"], float(final), method, user_id, created_at),
+                )
+                self._post_payment(
+                    payment.lastrowid, booking_id, final, user_id,
+                    f"Payment receipt {receipt}", created_at,
                 )
             room_id = booking["room_id"]
             self.conn.execute(
@@ -497,7 +771,7 @@ class Database:
         for booking in balances:
             subtotal = money(booking["rate"]) + money(booking["services"])
             total = money(booking["invoice_total"]) if booking["invoice_total"] is not None else \
-                money(subtotal + subtotal * tax_rate)
+                money(subtotal + money(subtotal * tax_rate))
             outstanding += max(money(0), total - money(booking["paid"]))
 
         revenue = self.conn.execute(

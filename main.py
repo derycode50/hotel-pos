@@ -12,19 +12,20 @@ import webbrowser
 from PIL import Image, ImageTk
 
 from hotel_app import Database, APP_DIR, money
-from repository import make_repository
+
+
+APP_VERSION = "1.5.0-beta.1"
 
 
 class HotelApp(tk.Tk):
     def __init__(self):
         super().__init__()
-        self.title("Derycode Hotel Management")
+        self.title(f"Derycode Hotel Management {APP_VERSION}")
         icon_path = Path(APP_DIR) / "assets" / "DerycodeHotel.ico"
         self.iconbitmap(default=str(icon_path))
         self.geometry("1220x780")
         self.minsize(980, 640)
         self.db = Database()
-        self.repo = make_repository(self.db)
         self.user = None
         self.configure(bg="#edf2f7")
         self.login()
@@ -157,37 +158,21 @@ class HotelApp(tk.Tk):
         username.focus()
 
         def authenticate(_event=None):
-            row = self.repo.q("select_users_users", (username.get().strip(), self.db.password_hash(password.get()))).fetchone()
+            row = self.db.conn.execute(
+                "SELECT u.*, r.name role FROM users u JOIN roles r ON r.id=u.role_id "
+                "WHERE u.username=? AND u.password_hash=? AND u.active=1",
+                (username.get().strip(), self.db.password_hash(password.get())),
+            ).fetchone()
             if not row:
                 messagebox.showerror("Login failed", "Invalid username or password.")
                 return
             self.user = row
             self.db.log(row["id"], "LOGIN", "Successful login")
-            self.sync_now()          # see what the other desks did while we were closed
             self.build_shell()
-            self.sync_tick()
 
         ttk.Button(frame, text="Sign in", style="Primary.TButton",
                    command=authenticate).grid(row=7, column=0, columnspan=2, sticky="ew", pady=(18, 0))
         password.bind("<Return>", authenticate)
-
-    def sync_now(self) -> None:
-        """Bring in other terminals' work. Silent when the backend is local."""
-        try:
-            pulled = self.repo.pull()
-            if pulled:
-                self.db.log(self.user["id"] if self.user else None, "SYNC",
-                            f"{pulled} change(s) pulled from the server")
-        except Exception:
-            pass                     # offline is normal, not an error the desk must see
-
-    def sync_tick(self) -> None:
-        """Every couple of minutes, quietly. Cheap when nothing changed."""
-        self.sync_now()
-        try:
-            self.after(120_000, self.sync_tick)
-        except Exception:
-            pass
 
     def build_shell(self):
         for child in self.winfo_children():
@@ -220,7 +205,10 @@ class HotelApp(tk.Tk):
                 ("Rooms", self.rooms), ("Housekeeping", self.housekeeping),
                 ("Maintenance", self.maintenance),
             ]),
-            ("FINANCIAL MANAGEMENT", [("Payments", self.payments), ("Reports", self.reports)]),
+            ("FINANCIAL MANAGEMENT", [
+                ("Payments", self.payments), ("Accounting", self.accounting),
+                ("Reports", self.reports),
+            ]),
             ("ADMINISTRATION", [
                 ("Users", self.users), ("Website Admin", self.website_admin),
                 ("Settings", self.settings), ("Database Backup", self.backup_view),
@@ -231,6 +219,7 @@ class HotelApp(tk.Tk):
             "Housekeeping Staff": {"Dashboard", "Rooms", "Housekeeping", "Maintenance", "Database Backup"},
             "Receptionist": {"Dashboard", "Rooms", "Guests", "Bookings", "Check-in", "Check-out", "Payments", "Reports", "Housekeeping", "Maintenance"},
             "Cashier": {"Dashboard", "Guests", "Payments", "Reports", "Database Backup"},
+            "Accountant": {"Dashboard", "Accounting", "Reports", "Database Backup"},
         }
         self.allowed_pages = allowed.get(role)
         self.nav_buttons = {}
@@ -243,7 +232,7 @@ class HotelApp(tk.Tk):
             ]
             if not visible_items:
                 continue
-            expanded = group_name == "OVERVIEW"
+            expanded = group_name in ("OVERVIEW", "FINANCIAL MANAGEMENT")
             group_button = tk.Button(
                 nav, text=f"{'v' if expanded else '>'}  {group_name}",
                 anchor="w", padx=16, pady=6, bd=0, fg="#c8d3c9",
@@ -394,11 +383,15 @@ class HotelApp(tk.Tk):
     def dashboard(self):
         self.clear()
         colors = self.colors()
-        repo = self.repo
+        conn = self.db.conn
         today = datetime.now().date().isoformat()
         stats = self.db.dashboard_stats(today)
-        maintenance = self.repo.q("select_maintenance_requests_open").fetchone()[0]
-        dirty_rooms = self.repo.q("select_rooms_housekeeping").fetchone()[0]
+        maintenance = conn.execute(
+            "SELECT COUNT(*) FROM maintenance_requests WHERE status='Open'"
+        ).fetchone()[0]
+        dirty_rooms = conn.execute(
+            "SELECT COUNT(*) FROM rooms WHERE cleaning_status='Dirty' OR status='Dirty'"
+        ).fetchone()[0]
 
         header = tk.Frame(self.content, bg=colors["bg"])
         header.pack(fill="x", padx=25, pady=(16, 8))
@@ -515,7 +508,12 @@ class HotelApp(tk.Tk):
                     months.append(datetime(year, month_zero_based + 1, 1).date())
                 first_month = months[0].strftime("%Y-%m")
                 last_month = months[-1].strftime("%Y-%m")
-                rows = self.repo.q("select_payments_by_month", (first_month, last_month)).fetchall()
+                rows = conn.execute(
+                    """SELECT substr(created_at,1,7) AS period,COALESCE(SUM(amount),0) AS total
+                       FROM payments WHERE status='Completed' AND substr(created_at,1,7)>=?
+                         AND substr(created_at,1,7)<=? GROUP BY substr(created_at,1,7)""",
+                    (first_month, last_month),
+                ).fetchall()
                 totals = {row["period"]: float(row["total"]) for row in rows}
                 return [month.strftime("%b") for month in months], [
                     totals.get(month.strftime("%Y-%m"), 0) for month in months
@@ -530,21 +528,42 @@ class HotelApp(tk.Tk):
             if mode == "Occupancy - 7 days":
                 occupancy_values = []
                 for day in days:
-                    count = self.repo.q("select_checkins_occupancy", (day.isoformat(), day.isoformat())).fetchone()[0]
+                    count = conn.execute(
+                        """SELECT COUNT(DISTINCT c.room_id)
+                           FROM checkins c LEFT JOIN checkouts co ON co.booking_id=c.booking_id
+                           WHERE date(c.checked_in_at)<=?
+                             AND (co.checked_out_at IS NULL OR date(co.checked_out_at)>?)""",
+                        (day.isoformat(), day.isoformat()),
+                    ).fetchone()[0]
                     occupancy_values.append(count)
                 return [day.strftime("%a") for day in days], occupancy_values
 
             if mode == "Bookings - 7 days":
-                rows = self.repo.q("select_bookings_by_day", (start_day, end_day)).fetchall()
+                rows = conn.execute(
+                    """SELECT substr(created_at,1,10) AS period,COUNT(*) AS total
+                       FROM bookings WHERE substr(created_at,1,10)>=?
+                         AND substr(created_at,1,10)<=? GROUP BY substr(created_at,1,10)""",
+                    (start_day, end_day),
+                ).fetchall()
             elif mode == "Revenue - 30 days":
                 days = [
                     current_day - timedelta(days=offset)
                     for offset in range(29, -1, -1)
                 ]
                 start_day = days[0].isoformat()
-                rows = self.repo.q("select_payments_by_day", (start_day, end_day)).fetchall()
+                rows = conn.execute(
+                    """SELECT substr(created_at,1,10) AS period,COALESCE(SUM(amount),0) AS total
+                       FROM payments WHERE status='Completed' AND substr(created_at,1,10)>=?
+                         AND substr(created_at,1,10)<=? GROUP BY substr(created_at,1,10)""",
+                    (start_day, end_day),
+                ).fetchall()
             else:
-                rows = self.repo.q("select_payments_by_day", (start_day, end_day)).fetchall()
+                rows = conn.execute(
+                    """SELECT substr(created_at,1,10) AS period,COALESCE(SUM(amount),0) AS total
+                       FROM payments WHERE status='Completed' AND substr(created_at,1,10)>=?
+                         AND substr(created_at,1,10)<=? GROUP BY substr(created_at,1,10)""",
+                    (start_day, end_day),
+                ).fetchall()
             totals = {row["period"]: float(row["total"]) for row in rows}
             label_format = "%d" if mode == "Revenue - 30 days" else "%a"
             return [day.strftime(label_format) for day in days], [
@@ -609,7 +628,11 @@ class HotelApp(tk.Tk):
         tk.Label(activity_panel, text=f"{currency} {stats['outstanding']:,.0f}",
                  bg=colors["card"], fg=colors["text"], font=("Segoe UI", 15, "bold")).pack(anchor="w", padx=14, pady=(1, 10))
 
-        rows = self.repo.q("select_bookings").fetchall()
+        rows = conn.execute(
+            """SELECT b.booking_ref,g.full_name,r.room_number,b.arrival_date,b.departure_date,b.status
+               FROM bookings b JOIN guests g ON g.id=b.guest_id LEFT JOIN rooms r ON r.id=b.room_id
+               ORDER BY b.id DESC LIMIT 12"""
+        ).fetchall()
         tk.Label(self.content, text="Recent bookings", font=("Segoe UI", 12, "bold"),
                  bg=colors["bg"], fg=colors["text"]).pack(anchor="w", padx=25, pady=(8, 0))
         if rows:
@@ -637,9 +660,16 @@ class HotelApp(tk.Tk):
         def refresh():
             nonlocal table
             if status_filter.get() == "All":
-                rows = self.repo.q("select_rooms_housekeeping_2").fetchall()
+                rows = self.db.conn.execute(
+                    "SELECT r.room_number,rt.name,r.status,r.cleaning_status,r.photo_path,r.description "
+                    "FROM rooms r JOIN room_types rt ON rt.id=r.room_type_id ORDER BY r.room_number"
+                ).fetchall()
             else:
-                rows = self.repo.q("select_rooms_housekeeping_3", (status_filter.get(),)).fetchall()
+                rows = self.db.conn.execute(
+                    "SELECT r.room_number,rt.name,r.status,r.cleaning_status,r.photo_path,r.description "
+                    "FROM rooms r JOIN room_types rt ON rt.id=r.room_type_id WHERE r.status=? ORDER BY r.room_number",
+                    (status_filter.get(),),
+                ).fetchall()
             for child in table_frame.winfo_children():
                 child.destroy()
             table = self.create_treeview(
@@ -669,7 +699,7 @@ class HotelApp(tk.Tk):
                 fields[key] = ttk.Entry(dialog, width=30)
                 fields[key].grid(row=i, column=1, padx=10, pady=8)
             ttk.Label(dialog, text="Room type").grid(row=2, column=0, padx=10, pady=8, sticky="w")
-            types = self.repo.q("select_room_types").fetchall()
+            types = self.db.conn.execute("SELECT id,name FROM room_types ORDER BY name").fetchall()
             type_var = tk.StringVar()
             combo = ttk.Combobox(dialog, textvariable=type_var, values=[f"{r['id']} - {r['name']}" for r in types],
                                  state="readonly", width=27)
@@ -706,9 +736,13 @@ class HotelApp(tk.Tk):
                     return
                 try:
                     type_id = int(type_var.get().split(" - ", 1)[0])
-                    self.repo.q("insert_rooms_housekeeping", (number, type_id, "Available", fields["description"].get().strip(),
-                         photo_path.get().strip() or None))
-                    self.repo.commit()
+                    self.db.conn.execute(
+                        "INSERT INTO rooms(room_number,room_type_id,status,description,cleaning_status,photo_path) "
+                        "VALUES (?,?,?,?,'Ready',?)",
+                        (number, type_id, "Available", fields["description"].get().strip(),
+                         photo_path.get().strip() or None),
+                    )
+                    self.db.conn.commit()
                     self.db.log(self.user["id"], "CREATE_ROOM", number)
                     dialog.destroy()
                     refresh()
@@ -736,10 +770,12 @@ class HotelApp(tk.Tk):
                 return
             try:
                 self.validate_image(path)
-                self.repo.q("update_rooms_photo", (path, room_number))
-                self.repo.commit()
+                self.db.conn.execute(
+                    "UPDATE rooms SET photo_path=? WHERE room_number=?", (path, room_number)
+                )
+                self.db.conn.commit()
             except (ValueError, sqlite3.Error) as exc:
-                self.repo.rollback()
+                self.db.conn.rollback()
                 messagebox.showerror("Room photo could not be saved", str(exc))
                 return
             try:
@@ -752,7 +788,9 @@ class HotelApp(tk.Tk):
             room_number = selected_room_number()
             if not room_number:
                 return
-            room = self.repo.q("select_rooms_photo", (room_number,)).fetchone()
+            room = self.db.conn.execute(
+                "SELECT photo_path FROM rooms WHERE room_number=?", (room_number,)
+            ).fetchone()
             if not room or not room["photo_path"]:
                 messagebox.showinfo("No room photo", f"No photo has been added for room {room_number}.")
                 return
@@ -789,7 +827,11 @@ class HotelApp(tk.Tk):
 
         def refresh():
             term = "%" + search.get().strip() + "%"
-            rows = self.repo.q("select_guests", (term, term, term)).fetchall()
+            rows = self.db.conn.execute(
+                "SELECT guest_ref,full_name,phone,email,nationality,id_type,id_number,created_at "
+                "FROM guests WHERE full_name LIKE ? OR phone LIKE ? OR id_number LIKE ? ORDER BY id DESC",
+                (term, term, term),
+            ).fetchall()
             for child in frame.winfo_children():
                 child.destroy()
             table = self.create_treeview(
@@ -815,17 +857,25 @@ class HotelApp(tk.Tk):
                 if not name:
                     messagebox.showerror("Validation", "Full name is required.")
                     return
-                existing = self.repo.q("select_guests_2", (fields["Telephone"].get().strip(),)).fetchone() if fields["Telephone"].get().strip() else None
+                existing = self.db.conn.execute(
+                    "SELECT id FROM guests WHERE phone=? AND phone<>''",
+                    (fields["Telephone"].get().strip(),),
+                ).fetchone() if fields["Telephone"].get().strip() else None
                 if existing:
                     messagebox.showerror("Duplicate guest", "A guest with this telephone number already exists.")
                     return
                 ref = f"G-{datetime.now().strftime('%Y%m%d%H%M%S')}"
-                self.repo.q("insert_guests", (ref, name, fields["Gender"].get().strip(), fields["Telephone"].get().strip(),
+                self.db.conn.execute(
+                    """INSERT INTO guests(guest_ref,full_name,gender,phone,email,nationality,address,id_type,
+                       id_number,emergency_contact,created_at)
+                       VALUES (?,?,?,?,?,?,?,?,?,?,?)""",
+                    (ref, name, fields["Gender"].get().strip(), fields["Telephone"].get().strip(),
                      fields["Email"].get().strip(), fields["Nationality"].get().strip(),
                      fields["Address"].get().strip(), fields["ID type"].get().strip(),
                      fields["ID number"].get().strip(), fields["Emergency contact"].get().strip(),
-                     datetime.now().isoformat(timespec="seconds")))
-                self.repo.commit()
+                     datetime.now().isoformat(timespec="seconds")),
+                )
+                self.db.conn.commit()
                 self.db.log(self.user["id"], "CREATE_GUEST", name)
                 dialog.destroy()
                 refresh()
@@ -843,7 +893,11 @@ class HotelApp(tk.Tk):
         table_frame.pack(fill="both", expand=True, padx=25, pady=10)
 
         def refresh():
-            rows = self.repo.q("select_bookings_2").fetchall()
+            rows = self.db.conn.execute(
+                """SELECT b.id,b.booking_ref,g.full_name,r.room_number,b.arrival_date,b.departure_date,
+                          b.status,b.rate,b.deposit FROM bookings b JOIN guests g ON g.id=b.guest_id
+                   LEFT JOIN rooms r ON r.id=b.room_id ORDER BY b.id DESC"""
+            ).fetchall()
             for child in table_frame.winfo_children():
                 child.destroy()
             table = self.create_treeview(
@@ -859,8 +913,8 @@ class HotelApp(tk.Tk):
             dialog = tk.Toplevel(self)
             dialog.title("Create Reservation")
             dialog.geometry("420x420")
-            guests = self.repo.q("select_guests_3").fetchall()
-            types = self.repo.q("select_room_types_2").fetchall()
+            guests = self.db.conn.execute("SELECT id,full_name FROM guests ORDER BY full_name").fetchall()
+            types = self.db.conn.execute("SELECT id,name,base_price FROM room_types ORDER BY name").fetchall()
             fields = {}
             guest_var = tk.StringVar()
             type_var = tk.StringVar()
@@ -877,7 +931,10 @@ class HotelApp(tk.Tk):
                                       values=[f"{r['id']} - {r['name']} ({r['base_price']})" for r in types],
                                       state="readonly", width=38)
             type_combo.grid(row=1, column=1)
-            rooms = self.repo.q("select_rooms").fetchall()
+            rooms = self.db.conn.execute(
+                "SELECT r.id,r.room_number,rt.name FROM rooms r JOIN room_types rt ON rt.id=r.room_type_id "
+                "WHERE r.status='Available' ORDER BY r.room_number"
+            ).fetchall()
             ttk.Label(grid, text="Specific room").grid(row=2, column=0, sticky="w", pady=7)
             room_combo = ttk.Combobox(grid, textvariable=room_var,
                                       values=["Automatic room assignment"] + [f"{r['id']} - {r['room_number']} ({r['name']})" for r in rooms],
@@ -926,7 +983,11 @@ class HotelApp(tk.Tk):
         self.page_title("Check-in")
         frame = ttk.Frame(self.content)
         frame.pack(fill="both", expand=True, padx=25)
-        rows = self.repo.q("select_bookings_3").fetchall()
+        rows = self.db.conn.execute(
+            """SELECT b.id,b.booking_ref,g.full_name,r.room_number,b.arrival_date,b.status
+               FROM bookings b JOIN guests g ON g.id=b.guest_id LEFT JOIN rooms r ON r.id=b.room_id
+               WHERE b.status='Confirmed' ORDER BY b.arrival_date"""
+        ).fetchall()
         table = self.create_treeview(frame, ("id","ref","guest","room","arrival","status"))
         for col in ("id","ref","guest","room","arrival","status"):
             table.heading(col, text=col.title())
@@ -939,7 +1000,7 @@ class HotelApp(tk.Tk):
                 return
             values = table.item(selected[0], "values")
             booking_id = int(values[0])
-            booking = self.repo.q("select_bookings_4", (booking_id,)).fetchone()
+            booking = self.db.conn.execute("SELECT room_id FROM bookings WHERE id=?", (booking_id,)).fetchone()
             if not booking or not booking["room_id"]:
                 messagebox.showerror("Room required", "This booking has no assigned room.")
                 return
@@ -958,7 +1019,11 @@ class HotelApp(tk.Tk):
         self.page_title("Check-out")
         frame = ttk.Frame(self.content)
         frame.pack(fill="both", expand=True, padx=25)
-        rows = self.repo.q("select_bookings_5").fetchall()
+        rows = self.db.conn.execute(
+            """SELECT b.id,b.booking_ref,g.full_name,r.room_number,b.departure_date,b.status
+               FROM bookings b JOIN guests g ON g.id=b.guest_id LEFT JOIN rooms r ON r.id=b.room_id
+               WHERE b.status='Checked In' ORDER BY b.departure_date"""
+        ).fetchall()
         table = self.create_treeview(frame, ("id","ref","guest","room","departure","status"))
         for col in ("id","ref","guest","room","departure","status"):
             table.heading(col, text=col.title())
@@ -1004,7 +1069,11 @@ class HotelApp(tk.Tk):
 
         def refresh():
             nonlocal table
-            rows = self.repo.q("select_payments").fetchall()
+            rows = self.db.conn.execute(
+                """SELECT p.id,p.receipt_number,g.full_name,p.amount,p.method,p.kind,p.status,p.created_at,u.username
+                   FROM payments p LEFT JOIN guests g ON g.id=p.guest_id LEFT JOIN users u ON u.id=p.processed_by
+                   ORDER BY p.id DESC"""
+            ).fetchall()
             for child in frame.winfo_children():
                 child.destroy()
             table = self.create_treeview(
@@ -1022,7 +1091,15 @@ class HotelApp(tk.Tk):
                 messagebox.showwarning("Select payment", "Select a payment to create its receipt.")
                 return
             payment_id = int(table.selection()[0])
-            payment = self.repo.q("select_payments_2", (payment_id,)).fetchone()
+            payment = self.db.conn.execute(
+                """SELECT p.receipt_number,p.amount,p.method,p.kind,p.created_at,
+                          g.full_name,g.phone,b.booking_ref
+                   FROM payments p
+                   LEFT JOIN guests g ON g.id=p.guest_id
+                   LEFT JOIN bookings b ON b.id=p.booking_id
+                   WHERE p.id=?""",
+                (payment_id,),
+            ).fetchone()
             if not payment:
                 messagebox.showerror("Receipt unavailable", "The selected payment no longer exists.")
                 return
@@ -1093,7 +1170,10 @@ h1{{font-size:23px;margin:0 0 8px}} .muted{{color:#637386;line-height:1.55}}
         def record_payment():
             dialog = tk.Toplevel(self)
             dialog.title("Record Payment")
-            bookings = self.repo.q("select_bookings_6").fetchall()
+            bookings = self.db.conn.execute(
+                """SELECT b.id,g.full_name FROM bookings b JOIN guests g ON g.id=b.guest_id
+                   WHERE b.status NOT IN ('Cancelled','Checked Out') ORDER BY b.id DESC"""
+            ).fetchall()
             booking_var = tk.StringVar()
             method_var = tk.StringVar(value="Cash")
             amount = ttk.Entry(dialog, width=25)
@@ -1138,7 +1218,11 @@ h1{{font-size:23px;margin:0 0 8px}} .muted{{color:#637386;line-height:1.55}}
         frame = ttk.Frame(self.content)
         frame.pack(fill="both", expand=True, padx=25)
         def refresh():
-            rows = self.repo.q("select_rooms_housekeeping_4").fetchall()
+            rows = self.db.conn.execute(
+                """SELECT r.room_number,r.status,r.cleaning_status,r.description
+                   FROM rooms r WHERE r.cleaning_status IN ('Dirty','Cleaning') OR r.status='Dirty'
+                   ORDER BY r.room_number"""
+            ).fetchall()
             for child in frame.winfo_children():
                 child.destroy()
             table = self.create_treeview(frame, ("room","status","cleaning","description"))
@@ -1153,8 +1237,11 @@ h1{{font-size:23px;margin:0 0 8px}} .muted{{color:#637386;line-height:1.55}}
                     return
                 room_number = table.item(selected[0], "values")[0]
                 room_status = "Available" if status in ("Ready","Inspected","Clean") else status
-                self.repo.q("update_rooms_housekeeping", (status, room_status, room_number))
-                self.repo.commit()
+                self.db.conn.execute(
+                    "UPDATE rooms SET cleaning_status=?, status=? WHERE room_number=?",
+                    (status, room_status, room_number),
+                )
+                self.db.conn.commit()
                 self.db.log(self.user["id"], "UPDATE_HOUSEKEEPING", f"{room_number}: {status}")
                 refresh()
             toolbar = ttk.Frame(frame)
@@ -1171,7 +1258,10 @@ h1{{font-size:23px;margin:0 0 8px}} .muted{{color:#637386;line-height:1.55}}
         frame = ttk.Frame(self.content)
         frame.pack(fill="both", expand=True, padx=25)
         def refresh():
-            rows = self.repo.q("select_maintenance_requests_maintenance").fetchall()
+            rows = self.db.conn.execute(
+                """SELECT r.room_number,m.issue,m.status,m.created_at,m.resolved_at
+                   FROM maintenance_requests m JOIN rooms r ON r.id=m.room_id ORDER BY m.id DESC"""
+            ).fetchall()
             for child in frame.winfo_children():
                 child.destroy()
             table = self.create_treeview(frame, ("room","issue","status","created","resolved"))
@@ -1182,7 +1272,7 @@ h1{{font-size:23px;margin:0 0 8px}} .muted{{color:#637386;line-height:1.55}}
         def add_request():
             dialog = tk.Toplevel(self)
             dialog.title("Maintenance Request")
-            rooms = self.repo.q("select_rooms_2").fetchall()
+            rooms = self.db.conn.execute("SELECT id,room_number FROM rooms ORDER BY room_number").fetchall()
             room_var = tk.StringVar()
             issue = ttk.Entry(dialog, width=40)
             ttk.Label(dialog, text="Room").grid(row=0,column=0,padx=10,pady=8)
@@ -1196,9 +1286,12 @@ h1{{font-size:23px;margin:0 0 8px}} .muted{{color:#637386;line-height:1.55}}
                     messagebox.showerror("Validation","Room and issue are required.")
                     return
                 room_id=int(room_var.get().split(" - ",1)[0])
-                self.repo.q("insert_maintenance_requests_maintenance", (room_id,issue.get().strip(),"Open",self.user["id"],datetime.now().isoformat(timespec="seconds")))
-                self.repo.q("update_rooms_maintenance", (room_id,))
-                self.repo.commit()
+                self.db.conn.execute(
+                    "INSERT INTO maintenance_requests(room_id,issue,status,requested_by,created_at) VALUES (?,?,?,?,?)",
+                    (room_id,issue.get().strip(),"Open",self.user["id"],datetime.now().isoformat(timespec="seconds")),
+                )
+                self.db.conn.execute("UPDATE rooms SET status='Under Maintenance' WHERE id=?", (room_id,))
+                self.db.conn.commit()
                 self.db.log(self.user["id"],"MAINTENANCE_REQUEST",issue.get().strip())
                 dialog.destroy()
                 refresh()
@@ -1219,18 +1312,32 @@ h1{{font-size:23px;margin:0 0 8px}} .muted{{color:#637386;line-height:1.55}}
         def run():
             report = report_var.get()
             if report == "Rooms":
-                rows = self.repo.q("select_rooms_housekeeping_5").fetchall()
+                rows = self.db.conn.execute(
+                    "SELECT room_number,status,cleaning_status FROM rooms ORDER BY room_number"
+                ).fetchall()
                 columns=("room_number","status","cleaning_status")
             elif report == "Outstanding balances":
-                rows = self.repo.q("select_payments_3").fetchall()
+                rows = self.db.conn.execute(
+                    """SELECT b.booking_ref,g.full_name,b.rate,
+                              COALESCE((SELECT SUM(amount) FROM payments p WHERE p.booking_id=b.id AND p.status='Completed'),0) paid
+                       FROM bookings b JOIN guests g ON g.id=b.guest_id
+                       WHERE b.status!='Cancelled'"""
+                ).fetchall()
                 rows=[(r[0],r[1],r[2]-r[3]) for r in rows]
                 columns=("booking_ref","guest","outstanding")
             elif report == "Daily revenue":
                 today=datetime.now().date().isoformat()
-                rows=self.repo.q("select_payments_by_day_2", (today,)).fetchall()
+                rows=self.db.conn.execute(
+                    "SELECT receipt_number,amount,method,created_at FROM payments "
+                    "WHERE substr(created_at,1,10)=? AND status='Completed'",
+                    (today,),
+                ).fetchall()
                 columns=("receipt_number","amount","method","created_at")
             else:
-                rows=self.repo.q("select_payments_4").fetchall()
+                rows=self.db.conn.execute(
+                    "SELECT receipt_number,amount,method,kind,status,created_at FROM payments "
+                    "WHERE status='Completed' ORDER BY id DESC"
+                ).fetchall()
                 columns=("receipt_number","amount","method","kind","status","created_at")
             for child in frame.winfo_children(): child.destroy()
             table=self.create_treeview(frame,columns)
@@ -1253,6 +1360,214 @@ h1{{font-size:23px;margin:0 0 8px}} .muted{{color:#637386;line-height:1.55}}
         report_combo.pack(side="left")
         ttk.Button(toolbar, text="Generate", command=run).pack(side="left", padx=5)
         run()
+
+    def accounting(self):
+        self.clear()
+        self.page_title("Accounting")
+        colors = self.colors()
+        coverage = self.db.accounting_coverage()
+        unposted = coverage["unposted_payments"] + coverage["unposted_invoices"]
+        notice_text = (
+            f"{coverage['unposted_payments']} completed payments and "
+            f"{coverage['unposted_invoices']} invoices have no journal entry. "
+            "Reconcile legacy records before using the ledger as a complete statement."
+            if unposted else
+            "All non-zero payments and invoices are journal-posted. Historical opening balances still need review."
+        )
+        notice = tk.Label(
+            self.content, text=notice_text, anchor="w", justify="left",
+            wraplength=950, bg=colors["card"], fg="#8a4c00" if unposted else colors["muted"],
+            padx=14, pady=10,
+        )
+        notice.pack(fill="x", padx=25, pady=(0, 8))
+
+        notebook = ttk.Notebook(self.content)
+        notebook.pack(fill="both", expand=True, padx=25, pady=(0, 16))
+        balance_tab = ttk.Frame(notebook)
+        journal_tab = ttk.Frame(notebook)
+        accounts_tab = ttk.Frame(notebook)
+        notebook.add(balance_tab, text="Trial Balance")
+        notebook.add(journal_tab, text="Journal Entries")
+        notebook.add(accounts_tab, text="Chart of Accounts")
+
+        filters = ttk.Frame(balance_tab)
+        filters.pack(fill="x", padx=8, pady=8)
+        start_var = tk.StringVar()
+        end_var = tk.StringVar()
+        ttk.Label(filters, text="From (YYYY-MM-DD)").pack(side="left", padx=(0, 5))
+        ttk.Entry(filters, textvariable=start_var, width=14).pack(side="left", padx=(0, 12))
+        ttk.Label(filters, text="To (YYYY-MM-DD)").pack(side="left", padx=(0, 5))
+        ttk.Entry(filters, textvariable=end_var, width=14).pack(side="left", padx=(0, 12))
+        balance_status = tk.Label(
+            balance_tab, anchor="w", bg=colors["bg"], fg=colors["text"],
+            font=("Segoe UI", 9, "bold"),
+        )
+        balance_status.pack(fill="x", padx=10, pady=(0, 6))
+        balance_columns = (
+            "code", "account", "type", "period_debits", "period_credits",
+            "debit_balance", "credit_balance",
+        )
+        balance_table = self.create_treeview(balance_tab, balance_columns, padx=8, pady=(0, 8))
+        for column, heading, width in (
+            ("code", "Code", 85),
+            ("account", "Account", 220),
+            ("type", "Type", 115),
+            ("period_debits", "Debits", 135),
+            ("period_credits", "Credits", 135),
+            ("debit_balance", "Debit Balance", 135),
+            ("credit_balance", "Credit Balance", 135),
+        ):
+            balance_table.heading(column, text=heading)
+            balance_table.column(column, width=width, anchor="w")
+
+        journal_toolbar = ttk.Frame(journal_tab)
+        journal_toolbar.pack(fill="x", padx=8, pady=8)
+        journal_columns = (
+            "entry_number", "posted_at", "source", "description",
+            "debits", "credits", "posted_by",
+        )
+        journal_table = self.create_treeview(journal_tab, journal_columns, padx=8, pady=(0, 8))
+        for column, heading, width in (
+            ("entry_number", "Entry", 150),
+            ("posted_at", "Date", 155),
+            ("source", "Source", 95),
+            ("description", "Description", 270),
+            ("debits", "Debits", 130),
+            ("credits", "Credits", 130),
+            ("posted_by", "Posted By", 170),
+        ):
+            journal_table.heading(column, text=heading)
+            journal_table.column(column, width=width, anchor="w")
+
+        account_columns = ("code", "name", "account_type", "status")
+        accounts_table = self.create_treeview(accounts_tab, account_columns, padx=8, pady=8)
+        for column, heading, width in (
+            ("code", "Code", 100), ("name", "Account", 300),
+            ("account_type", "Type", 160), ("status", "Status", 120),
+        ):
+            accounts_table.heading(column, text=heading)
+            accounts_table.column(column, width=width, anchor="w")
+
+        current_export_rows = []
+
+        def display_amount(value):
+            return f"{self.db.setting('currency')} {value:,.2f}"
+
+        def refresh_balance():
+            nonlocal current_export_rows
+            for item in balance_table.get_children():
+                balance_table.delete(item)
+            current_export_rows = []
+            balance_status.configure(text="Generating trial balance...", fg=colors["muted"])
+            try:
+                start = start_var.get().strip()
+                end = end_var.get().strip()
+                if start:
+                    start = datetime.strptime(start, "%Y-%m-%d").date().isoformat()
+                if end:
+                    end = datetime.strptime(end, "%Y-%m-%d").date().isoformat()
+                if start and end and start > end:
+                    raise ValueError("The start date must be on or before the end date.")
+                report = self.db.trial_balance(start or None, end or None)
+            except (ValueError, sqlite3.Error) as exc:
+                balance_status.configure(text="Trial balance not generated.", fg="#a33030")
+                messagebox.showerror("Trial balance unavailable", str(exc))
+                return
+
+            for account in report["accounts"]:
+                row = (
+                    account["code"], account["name"], account["account_type"],
+                    display_amount(account["debits"]), display_amount(account["credits"]),
+                    display_amount(account["debit_balance"]),
+                    display_amount(account["credit_balance"]),
+                )
+                current_export_rows.append(row)
+                balance_table.insert("", "end", values=row)
+            debits = report["total_debit_balance"]
+            credits = report["total_credit_balance"]
+            state = "BALANCED" if debits == credits else "OUT OF BALANCE — investigate; no adjustments were made"
+            balance_status.configure(
+                text=f"{state}    Debit balances: {display_amount(debits)}    "
+                     f"Credit balances: {display_amount(credits)}",
+                fg=colors["accent"] if debits == credits else "#a33030",
+            )
+
+        def export_balance():
+            if not current_export_rows:
+                messagebox.showinfo("Nothing to export", "Generate a trial balance before exporting.")
+                return
+            path = filedialog.asksaveasfilename(
+                defaultextension=".csv", filetypes=[("CSV", "*.csv")],
+                title="Export trial balance",
+            )
+            if not path:
+                return
+            try:
+                with open(path, "w", newline="", encoding="utf-8-sig") as output:
+                    writer = csv.writer(output)
+                    writer.writerow(balance_columns)
+                    writer.writerows(current_export_rows)
+                messagebox.showinfo("Export complete", path)
+            except OSError as exc:
+                messagebox.showerror("Export failed", str(exc))
+
+        def refresh_journal():
+            for item in journal_table.get_children():
+                journal_table.delete(item)
+            for entry in self.db.journal_entries():
+                journal_table.insert(
+                    "", "end", iid=str(entry["id"]),
+                    values=(
+                        entry["entry_number"], entry["posted_at"], entry["source_type"],
+                        entry["description"],
+                        display_amount(money(entry["debit_cents"]) / 100),
+                        display_amount(money(entry["credit_cents"]) / 100),
+                        entry["posted_by"],
+                    ),
+                )
+
+        def view_journal_lines():
+            selection = journal_table.selection()
+            if not selection:
+                messagebox.showwarning("Journal entry", "Select an entry to inspect its posting lines.")
+                return
+            entry_number = journal_table.item(selection[0], "values")[0]
+            lines = self.db.journal_entry_lines(entry_number)
+            dialog = tk.Toplevel(self)
+            dialog.title(f"Journal Entry {entry_number}")
+            dialog.geometry("620x360")
+            columns = ("account", "name", "debit", "credit")
+            table = self.create_treeview(dialog, columns, padx=12, pady=12)
+            for column, heading, width in (
+                ("account", "Account", 100), ("name", "Name", 230),
+                ("debit", "Debit", 125), ("credit", "Credit", 125),
+            ):
+                table.heading(column, text=heading)
+                table.column(column, width=width, anchor="w")
+            self.insert_table_rows(table, [
+                (
+                    line["account_code"], line["name"],
+                    display_amount(money(line["debit_cents"]) / 100),
+                    display_amount(money(line["credit_cents"]) / 100),
+                )
+                for line in lines
+            ])
+
+        ttk.Button(filters, text="Apply", command=refresh_balance).pack(side="left")
+        ttk.Button(filters, text="Export CSV", command=export_balance).pack(side="left", padx=6)
+        ttk.Button(journal_toolbar, text="View Lines", command=view_journal_lines).pack(side="left")
+        ttk.Button(journal_toolbar, text="Refresh", command=refresh_journal).pack(side="left", padx=6)
+
+        for account in self.db.chart_of_accounts():
+            accounts_table.insert(
+                "", "end",
+                values=(
+                    account["code"], account["name"], account["account_type"],
+                    "Active" if account["active"] else "Inactive",
+                ),
+            )
+        refresh_balance()
+        refresh_journal()
 
     def website_admin(self):
         self.clear()
@@ -1282,10 +1597,14 @@ h1{{font-size:23px;margin:0 0 8px}} .muted{{color:#637386;line-height:1.55}}
         def save_url():
             try:
                 url = self.normalize_website_url(url_var.get())
-                self.repo.q("insert_settings", (url,))
-                self.repo.commit()
+                self.db.conn.execute(
+                    "INSERT INTO settings(key,value) VALUES ('website_admin_url',?) "
+                    "ON CONFLICT(key) DO UPDATE SET value=excluded.value",
+                    (url,),
+                )
+                self.db.conn.commit()
             except (ValueError, sqlite3.Error) as exc:
-                self.repo.rollback()
+                self.db.conn.rollback()
                 messagebox.showerror("Invalid dashboard address", str(exc))
                 return None
             url_var.set(url)
@@ -1324,7 +1643,10 @@ h1{{font-size:23px;margin:0 0 8px}} .muted{{color:#637386;line-height:1.55}}
         frame.pack(fill="both", expand=True, padx=25, pady=10)
 
         def refresh():
-            rows=self.repo.q("select_users_roles").fetchall()
+            rows=self.db.conn.execute(
+                "SELECT u.id,u.username,u.full_name,r.name,u.active "
+                "FROM users u JOIN roles r ON r.id=u.role_id ORDER BY u.username"
+            ).fetchall()
             for child in frame.winfo_children(): child.destroy()
             table=self.create_treeview(frame,("id","username","name","role","active"))
             for col in ("id","username","name","role","active"):
@@ -1343,7 +1665,7 @@ h1{{font-size:23px;margin:0 0 8px}} .muted{{color:#637386;line-height:1.55}}
                     ttk.Label(dialog,text=label).grid(row=i,column=0,padx=10,pady=7,sticky="w")
                     entry.grid(row=i,column=1,padx=10,pady=7)
                 ttk.Label(dialog,text="Role").grid(row=3,column=0,padx=10,pady=7,sticky="w")
-                roles=self.repo.q("select_roles").fetchall()
+                roles=self.db.conn.execute("SELECT id,name FROM roles ORDER BY name").fetchall()
                 combo=ttk.Combobox(dialog,textvariable=role_var,
                                    values=[f"{r['id']} - {r['name']}" for r in roles],
                                    state="readonly",width=27)
@@ -1354,8 +1676,11 @@ h1{{font-size:23px;margin:0 0 8px}} .muted{{color:#637386;line-height:1.55}}
                         return
                     try:
                         role_id=int(role_var.get().split(" - ",1)[0])
-                        self.repo.q("insert_users_users", (username.get().strip(),self.db.password_hash(password.get()),full_name.get().strip(),role_id))
-                        self.repo.commit()
+                        self.db.conn.execute(
+                            "INSERT INTO users(username,password_hash,full_name,role_id,active) VALUES (?,?,?,?,1)",
+                            (username.get().strip(),self.db.password_hash(password.get()),full_name.get().strip(),role_id),
+                        )
+                        self.db.conn.commit()
                         self.db.log(self.user["id"],"CREATE_USER",username.get().strip())
                         dialog.destroy()
                         refresh()
@@ -1462,12 +1787,15 @@ h1{{font-size:23px;margin:0 0 8px}} .muted{{color:#637386;line-height:1.55}}
                         datetime.strptime(entries[key].get().strip(), "%H:%M")
                     except ValueError:
                         raise ValueError(f"{key.replace('_', ' ').title()} must use HH:MM (24-hour) format.")
-                self.repo.q("select_rows")
+                self.db.conn.execute("BEGIN")
                 for key,entry in entries.items():
-                    self.repo.q("insert_settings_2", (key,entry.get().strip()))
-                self.repo.commit()
+                    self.db.conn.execute(
+                        "INSERT INTO settings(key,value) VALUES (?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value",
+                        (key,entry.get().strip()),
+                    )
+                self.db.conn.commit()
             except (ValueError, sqlite3.Error) as exc:
-                self.repo.rollback()
+                self.db.conn.rollback()
                 messagebox.showerror("Invalid settings",str(exc))
                 return
             try:

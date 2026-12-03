@@ -236,7 +236,10 @@ class Database:
         return hashlib.sha256(password.encode("utf-8")).hexdigest()
 
     def seed(self):
-        for name in ("Administrator", "Hotel Manager", "Receptionist", "Cashier", "Housekeeping Staff"):
+        for name in (
+            "Administrator", "Hotel Manager", "Receptionist", "Cashier",
+            "Accountant", "Housekeeping Staff",
+        ):
             self.conn.execute("INSERT OR IGNORE INTO roles(name) VALUES (?)", (name,))
         self.conn.executemany(
             """INSERT OR IGNORE INTO accounts(code,name,account_type) VALUES (?,?,?)""",
@@ -467,7 +470,42 @@ class Database:
             "accounts": accounts,
             "total_debits": sum((row["debits"] for row in accounts), money(0)),
             "total_credits": sum((row["credits"] for row in accounts), money(0)),
+            "total_debit_balance": sum((row["debit_balance"] for row in accounts), money(0)),
+            "total_credit_balance": sum((row["credit_balance"] for row in accounts), money(0)),
         }
+
+    def chart_of_accounts(self):
+        return self.conn.execute(
+            "SELECT code,name,account_type,active FROM accounts ORDER BY code"
+        ).fetchall()
+
+    def journal_entries(self, limit=250):
+        if not isinstance(limit, int) or not 1 <= limit <= 1000:
+            raise ValueError("Journal entry limit must be between 1 and 1000.")
+        return self.conn.execute(
+            """SELECT e.id,e.entry_number,e.source_type,e.description,e.posted_at,
+                      COALESCE(u.full_name,'') AS posted_by,
+                      SUM(l.debit_cents) AS debit_cents,
+                      SUM(l.credit_cents) AS credit_cents
+               FROM journal_entries e
+               JOIN journal_lines l ON l.entry_id=e.id
+               LEFT JOIN users u ON u.id=e.posted_by
+               GROUP BY e.id
+               ORDER BY e.id DESC
+               LIMIT ?""",
+            (limit,),
+        ).fetchall()
+
+    def journal_entry_lines(self, entry_number):
+        return self.conn.execute(
+            """SELECT l.account_code,a.name,l.debit_cents,l.credit_cents
+               FROM journal_lines l
+               JOIN journal_entries e ON e.id=l.entry_id
+               JOIN accounts a ON a.code=l.account_code
+               WHERE e.entry_number=?
+               ORDER BY l.id""",
+            (entry_number,),
+        ).fetchall()
 
     def accounting_coverage(self):
         unposted_payments = self.conn.execute(

@@ -55,13 +55,8 @@ Use **Database Backup** in the application to create or restore SQLite backups. 
 
 The operational database is stored at `hotel.db` beside `main.py`. SQLite uses write-ahead logging and full synchronous durability; create backups through the application so active database changes are captured consistently.
 
-## Accounting ledger foundation
+## Accounting
 
-New booking deposits, payments, and checkout invoices are posted as balanced, immutable journal entries. `Database.trial_balance()` returns the ledger totals, and `Database.accounting_coverage()` reports completed payments and invoices that have no journal entry. Existing financial records are preserved but are not automatically backfilled; reconcile legacy transactions and establish opening balances before using this ledger as a complete financial statement.
+Open **Financial Management > Accounting** to view the chart of accounts, filter and export a trial balance, and inspect journal entry lines. New booking deposits, payments, and checkout invoices post balanced, immutable journal entries. Administrator and Hotel Manager roles have access; the Accountant role can access the accounting and reporting pages.
 
-## Backend
-
-The app can run against the hotel's own PostgreSQL server instead of the local
-file. See `backend/README.md`. The interface talks to `repository.py`; the local
-SQLite implementation stays the default, so an existing install keeps working
-until `HOTEL_BACKEND=api` is set.
+Existing financial records are preserved but are not automatically backfilled. The Accounting page reports payments and invoices without journal entries; reconcile those legacy transactions and establish opening balances before using the ledger as a complete financial statement.

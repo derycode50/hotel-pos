@@ -70,6 +70,16 @@ class HotelBusinessTests(unittest.TestCase):
         self.assertEqual(self.db.setting("logo_path"), "")
         self.assertEqual(self.db.setting("website_admin_url"), "")
 
+    def test_accounting_page_roles_and_chart_are_seeded(self):
+        codes = {account["code"] for account in self.db.chart_of_accounts()}
+        accountant = self.db.conn.execute(
+            "SELECT id FROM roles WHERE name='Accountant'"
+        ).fetchone()
+
+        self.assertTrue({"1000", "1100", "2100", "2200", "4000", "4100"} <= codes)
+        self.assertIsNotNone(accountant)
+        self.assertTrue(callable(HotelApp.accounting))
+
     def test_dashboard_stats_show_zero_activity_without_bookings(self):
         stats = self.db.dashboard_stats("2026-04-14")
 
@@ -292,6 +302,13 @@ class HotelBusinessTests(unittest.TestCase):
         self.assertEqual({entry["source_type"] for entry in entries}, {"payment", "invoice"})
         for entry in entries:
             self.assertEqual(entry["debits"], entry["credits"])
+        listed_entries = self.db.journal_entries()
+        self.assertEqual(len(listed_entries), 3)
+        invoice_entry = next(
+            entry for entry in listed_entries if entry["source_type"] == "invoice"
+        )
+        invoice_lines = self.db.journal_entry_lines(invoice_entry["entry_number"])
+        self.assertEqual(len(invoice_lines), 5)
 
         trial_balance = self.db.trial_balance()
         self.assertEqual(trial_balance["total_debits"], trial_balance["total_credits"])

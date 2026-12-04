@@ -18,7 +18,7 @@ from hotel_app import Database, APP_DIR, money
 from update_checker import fetch_newer_release, release_page_url
 
 
-APP_VERSION = "1.5.0-beta.3"
+APP_VERSION = "1.5.0-beta.4"
 
 
 class HotelApp(tk.Tk):

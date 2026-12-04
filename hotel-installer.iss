@@ -1,6 +1,6 @@
 ; Inno Setup installer for Derycode Hotel
 #define MyAppName "Derycode Hotel"
-#define MyAppVersion "1.5.0-beta.3"
+#define MyAppVersion "1.5.0-beta.4"
 #define MyAppExeName "DerycodeHotel.exe"
 
 [Setup]

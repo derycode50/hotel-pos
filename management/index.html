@@ -1,0 +1,84 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Management Dashboard</title>
+<link rel="stylesheet" href="styles.css">
+</head>
+<body>
+<header class="bar">
+  <div class="brand">
+    <span class="mark">DH</span>
+    <div>
+      <h1 id="hotel-name">Derycode Hotel</h1>
+      <p class="sub" id="branch-line">Management dashboard</p>
+    </div>
+  </div>
+  <div class="controls">
+    <select id="branch" aria-label="Branch"></select>
+    <span class="pill" id="mode-pill">connecting</span>
+    <button id="signout" hidden>Sign out</button>
+  </div>
+</header>
+
+<main>
+  <section class="kpis" id="kpis" aria-label="Key figures"></section>
+
+  <section class="split">
+    <div class="panel">
+      <div class="panel-head">
+        <h2>Revenue, last 14 days</h2>
+        <span class="hint" id="revenue-total"></span>
+      </div>
+      <div id="chart" class="chart"></div>
+    </div>
+    <div class="panel">
+      <div class="panel-head"><h2>Where the money came from</h2><span class="hint">today</span></div>
+      <div id="methods" class="methods"></div>
+    </div>
+  </section>
+
+  <section class="split">
+    <div class="panel">
+      <div class="panel-head"><h2>Arriving today</h2><span class="hint" id="arrivals-count"></span></div>
+      <div id="arrivals" class="rows"></div>
+    </div>
+    <div class="panel">
+      <div class="panel-head"><h2>Leaving today</h2><span class="hint" id="departures-count"></span></div>
+      <div id="departures" class="rows"></div>
+    </div>
+  </section>
+
+  <section class="split">
+    <div class="panel wide">
+      <div class="panel-head"><h2>Unpaid balances</h2><span class="hint" id="arrears-total"></span></div>
+      <div id="arrears" class="rows"></div>
+    </div>
+    <div class="panel">
+      <div class="panel-head"><h2>Latest payments</h2><span class="hint">live</span></div>
+      <div id="payments" class="rows compact"></div>
+    </div>
+  </section>
+
+  <footer>
+    <p>Read only. Work is done at the front desk; this page watches it.</p>
+    <p id="stamp" class="hint"></p>
+  </footer>
+</main>
+
+<div id="login" class="gate" hidden>
+  <form class="card">
+    <h2>Management sign in</h2>
+    <p class="hint">Owners and managers only. The desk app is a separate program.</p>
+    <label>Email <input type="email" id="email" autocomplete="username" required></label>
+    <label>Password <input type="password" id="password" autocomplete="current-password" required></label>
+    <button type="submit">Sign in</button>
+    <p class="error" id="login-error"></p>
+  </form>
+</div>
+
+<script src="config.js"></script>
+<script type="module" src="app.js"></script>
+</body>
+</html>

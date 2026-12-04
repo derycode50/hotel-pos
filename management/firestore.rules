@@ -1,0 +1,24 @@
+rules_version = '2';
+
+// The desk writes with a service account, which bypasses these rules entirely.
+// These rules govern the browser and the phone: management may read, and nobody
+// may write from a client. That keeps the dashboard honest and read only.
+service cloud.firestore {
+  match /databases/{database}/documents {
+    function isManager() {
+      return request.auth != null
+        && (request.auth.token.manager == true
+            || request.auth.token.role in ['Administrator', 'Hotel Manager']);
+    }
+
+    match /hotels/{tenant}/{collection}/{doc} {
+      allow read: if isManager();
+      allow write: if false;
+    }
+
+    // Nothing else is readable from a client.
+    match /{document=**} {
+      allow read, write: if false;
+    }
+  }
+}

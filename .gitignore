@@ -6,3 +6,13 @@ hotel.db-wal
 build/
 dist/
 installer/
+
+# PyInstaller output. These were committed by accident: 11 MB of build artefact
+# that git keeps forever and that nobody can rebuild from.
+*.toc
+*.pyz
+*.pkg
+base_library.zip
+xref-*.html
+warn-*.txt
+*.spec.bak

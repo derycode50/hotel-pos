@@ -16,3 +16,7 @@ base_library.zip
 xref-*.html
 warn-*.txt
 *.spec.bak
+
+# A real Firebase web config is not a secret, but it names the project;
+# config.example.js is the one that belongs in git.
+management/config.js

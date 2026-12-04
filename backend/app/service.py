@@ -208,6 +208,8 @@ def record_payment(conn: Connection, data: dict) -> dict:
         raise BusinessError("That booking does not exist.")
 
     amount = int(data["amount_cents"])
+    if amount <= 0:
+        raise BusinessError("A payment must be greater than zero.")
     receipt = _next_number(conn, "RCP")
     payment = conn.execute(
         """
@@ -262,6 +264,10 @@ def checkout(conn: Connection, data: dict) -> dict:
         raise BusinessError("That booking does not exist.")
     if booking["status"] == "Checked Out":
         raise BusinessError("This booking is already checked out.")
+    if booking["status"] == "Cancelled":
+        raise BusinessError("That booking was cancelled.")
+    if booking["status"] != "Checked In":
+        raise BusinessError("Check the guest in before checking them out.")
 
     charges = conn.execute(
         "SELECT COALESCE(SUM(amount_cents), 0) AS total FROM service_charges WHERE booking_id = %s",
@@ -276,6 +282,10 @@ def checkout(conn: Connection, data: dict) -> dict:
     ).fetchone()["total"]
 
     final_payment = int(data.get("final_payment_cents") or 0)
+    if final_payment > total - paid:
+        raise BusinessError(
+            f"The balance is only {total - paid} cents; take the excess as a separate payment."
+        )
     if final_payment:
         record_payment(conn, {
             "booking_id": booking["id"],
@@ -316,6 +326,19 @@ def checkout(conn: Connection, data: dict) -> dict:
         lines.append((SERVICES, 0, charges))
     if tax:
         lines.append((TAX, 0, tax))
+
+    # A deposit taken at booking time sits in Guest deposits (2100) and was
+    # never applied to the receivable. Apply it now, otherwise the books claim
+    # the guest still owes money the hotel already holds.
+    deposits_held = conn.execute(
+        "SELECT COALESCE(SUM(amount_cents), 0) AS total FROM payments "
+        "WHERE booking_id = %s AND kind = 'Deposit' AND status = 'Completed'",
+        (booking["id"],),
+    ).fetchone()["total"]
+    applied_deposit = min(total, deposits_held)
+    if applied_deposit:
+        lines.append((DEPOSITS, applied_deposit, 0))
+        lines.append((RECEIVABLE, 0, applied_deposit))
     post_journal(
         conn,
         source_type="Invoice",

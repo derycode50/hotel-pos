@@ -2,7 +2,7 @@
 from datetime import date
 from typing import Literal
 
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, field_validator
 
 
 class LoginRequest(BaseModel):
@@ -35,10 +35,34 @@ class BookingCreate(BaseModel):
     client_op_id: str | None = None
 
 
+# The desk's own words for how money arrived. Anything else is refused, so the
+# ledger never fills up with one-off spellings of the same method.
+PAYMENT_METHODS = {
+    "cash": "Cash",
+    "bank": "Bank",
+    "bank transfer": "Bank",
+    "card": "Card",
+    "debit card": "Card",
+    "credit card": "Card",
+    "mobile money": "Mobile Money",
+    "mtn mobile money": "Mobile Money",
+    "airtel money": "Mobile Money",
+    "western union": "Western Union",
+}
+
+
 class PaymentCreate(BaseModel):
     booking_id: str
     amount_cents: int = Field(..., gt=0)
-    method: Literal["Cash", "Mobile Money", "Card", "Bank", "Western Union"]
+    method: str
+
+    @field_validator("method")
+    @classmethod
+    def known_method(cls, value: str) -> str:
+        canonical = PAYMENT_METHODS.get((value or "").strip().lower())
+        if canonical is None:
+            raise ValueError(f"Unknown payment method: {value}")
+        return canonical
     kind: str = "Payment"
     reference: str = ""
     user_id: str | None = None
@@ -74,3 +98,20 @@ class GuestCreate(BaseModel):
     id_number: str = ""
     emergency_contact: str = ""
     client_op_id: str | None = None
+
+
+class UserCreate(BaseModel):
+    username: str
+    full_name: str = ""
+    role_name: str = "Receptionist"
+    # A desk that already hashed the password keeps its hash; a caller that has
+    # the plain password lets the server hash it. Never store it as typed.
+    password: str | None = None
+    password_hash: str | None = None
+
+
+class PasswordChange(BaseModel):
+    new_password: str
+    # A user changing their own password must prove they know the old one; an
+    # administrator resetting someone else's does not need it.
+    old_password: str | None = None

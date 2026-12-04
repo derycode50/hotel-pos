@@ -60,6 +60,10 @@ def read_token(token: str, secret: str) -> dict | None:
         body = json.loads(_unb64(payload))
     except Exception:
         return None
-    if int(body.get("exp", 0)) < time.time():
+    try:
+        expires = int(body.get("exp", 0))
+    except (TypeError, ValueError):
+        return None                 # a token we did not mint: refuse, do not crash
+    if expires < time.time():
         return None
     return body

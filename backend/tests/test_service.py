@@ -28,7 +28,8 @@ class HotelRules(unittest.TestCase):
                          "invoice_items, checkins, checkouts, journal_lines, journal_entries, "
                          "service_charges, counters CASCADE")
             cls.type_id = conn.execute(
-                "INSERT INTO room_types (name, base_price_cents, capacity) VALUES ('Standard', 8000000, 2) RETURNING id"
+                "INSERT INTO room_types (name, base_price_cents, capacity) VALUES ('Standard', 8000000, 2) "
+                "ON CONFLICT (name) DO UPDATE SET base_price_cents = EXCLUDED.base_price_cents RETURNING id"
             ).fetchone()["id"]
             cls.room_id = conn.execute(
                 "INSERT INTO rooms (room_number, room_type_id) VALUES ('101', %s) RETURNING id", (cls.type_id,)

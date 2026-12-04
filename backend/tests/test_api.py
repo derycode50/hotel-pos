@@ -27,6 +27,13 @@ class ApiSurface(unittest.TestCase):
                 "INSERT INTO users (username, password_hash, full_name, role_id) VALUES ('tester', %s, 'Test', %s)",
                 (hash_password("secret-pass-1"), role),
             )
+            # Seed the house, so this file passes on a database of its own and
+            # does not depend on another test file having run first.
+            conn.execute("INSERT INTO room_types (name, base_price_cents, capacity) "
+                         "VALUES ('API Standard', 8000000, 2) ON CONFLICT (name) DO NOTHING")
+            conn.execute("INSERT INTO rooms (room_number, room_type_id) "
+                         "SELECT 'API-101', id FROM room_types WHERE name = 'API Standard' "
+                         "ON CONFLICT (room_number) DO NOTHING")
             conn.commit()
 
     def auth(self):
@@ -52,8 +59,8 @@ class ApiSurface(unittest.TestCase):
         guest_id = g.json()["id"]
 
         with connection() as conn:
-            type_id = conn.execute("SELECT id FROM room_types ORDER BY name LIMIT 1").fetchone()["id"]
-            room_id = conn.execute("SELECT id FROM rooms ORDER BY room_number LIMIT 1").fetchone()["id"]
+            type_id = conn.execute("SELECT id FROM room_types WHERE name = 'API Standard'").fetchone()["id"]
+            room_id = conn.execute("SELECT id FROM rooms WHERE room_number = 'API-101'").fetchone()["id"]
             conn.commit()
 
         b = self.client.post("/bookings", json={

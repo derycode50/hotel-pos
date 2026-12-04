@@ -56,9 +56,15 @@ cannot be deployed wide open by accident.
 | POST | `/payments` | Take a payment and post it |
 | GET | `/reports/trial-balance` | The books, with a balanced check |
 | GET | `/dashboard` | Occupancy, arrivals, departures, takings, debtors |
-| POST | `/users/{id}/password` | Set a password (hashed server-side) |
+| POST | `/users` | Create a staff login (hashed server-side) |
+| POST | `/users/{id}/password` | Set a password (body, hashed server-side) |
 
 ## Point the desktop app at it
+
+> **Not wired yet.** `main.py` still opens its own SQLite file and never calls
+> `make_repository()`, so `HOTEL_BACKEND=api` has no effect in the shipped app.
+> The API, the seam and the two-terminal test are real; the last step, switching
+> the screens over, is not done. See "Still to do".
 
 ```powershell
 set HOTEL_BACKEND=api

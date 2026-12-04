@@ -27,7 +27,13 @@ class HotelApp(tk.Tk):
         self.option_add("*Font", ("Segoe UI", 11))
         self.title(f"Derycode Hotel Management {APP_VERSION}")
         icon_path = Path(APP_DIR) / "assets" / "DerycodeHotel.ico"
-        self.iconbitmap(default=str(icon_path))
+        # A missing or unreadable icon must never stop the hotel opening: this
+        # used to raise TclError on any install that shipped without assets.
+        try:
+            if icon_path.is_file():
+                self.iconbitmap(default=str(icon_path))
+        except tk.TclError:
+            pass
         self.geometry("1280x820")
         self.minsize(1080, 700)
         self.db = Database()
@@ -986,7 +992,9 @@ class HotelApp(tk.Tk):
                 if existing:
                     messagebox.showerror("Duplicate guest", "A guest with this telephone number already exists.")
                     return
-                ref = f"G-{datetime.now().strftime('%Y%m%d%H%M%S')}"
+                # Seconds are not fine enough: two guests registered back to back
+                # in the same second collided on the UNIQUE guest_ref.
+                ref = f"G-{datetime.now().strftime('%Y%m%d%H%M%S%f')}"
                 self.db.conn.execute(
                     """INSERT INTO guests(guest_ref,full_name,gender,phone,email,nationality,address,id_type,
                        id_number,emergency_contact,created_at)
@@ -1070,8 +1078,13 @@ class HotelApp(tk.Tk):
             ], start=3):
                 ttk.Label(grid, text=label).grid(row=i, column=0, sticky="w", pady=7)
                 fields[key] = ttk.Entry(grid, width=40)
-                fields[key].insert(0, datetime.now().date().isoformat() if key == "arrival" else
-                                   (datetime.now().date().replace().isoformat() if key == "departure" else "0"))
+                default = {
+                    "arrival": datetime.now().date().isoformat(),
+                    # tomorrow, so the prefilled form is a valid stay rather than
+                    # one the app refuses with "departure must be after arrival"
+                    "departure": (datetime.now().date() + timedelta(days=1)).isoformat(),
+                }.get(key, "0")
+                fields[key].insert(0, default)
                 fields[key].grid(row=i, column=1)
             def save():
                 try:

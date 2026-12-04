@@ -1,7 +1,5 @@
-PySide6>=6.7
-SQLAlchemy>=2.0
-reportlab>=4.0
-openpyxl>=3.1
-matplotlib>=3.8
+# What the desktop app actually imports. Everything else that used to be listed
+# here (PySide6, SQLAlchemy, reportlab, openpyxl, matplotlib) was never imported
+# by any module and only made installs and bundles larger.
 Pillow>=10.0
 pyinstaller>=6.0

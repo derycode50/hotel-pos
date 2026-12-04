@@ -1,0 +1,50 @@
+name: tests
+
+on:
+  push:
+    branches: ["main"]
+  pull_request:
+
+jobs:
+  desktop:
+    name: desktop app
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: tkinter, for importing the app
+        run: sudo apt-get update && sudo apt-get install -y python3-tk
+      - run: pip install -r requirements.txt
+      - name: tests
+        run: python -m unittest -v test_hotel_app test_api_repository
+
+  backend:
+    name: hotel server
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_PASSWORD: hotel
+          POSTGRES_USER: hotel
+          POSTGRES_DB: derycode_hotel
+        ports: ["5432:5432"]
+        options: >-
+          --health-cmd pg_isready --health-interval 10s
+          --health-timeout 5s --health-retries 5
+    env:
+      DATABASE_URL: postgresql://hotel:hotel@127.0.0.1:5432/derycode_hotel
+      HOTEL_API_SECRET: ci-only-not-a-real-secret
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: pip install -r backend/requirements.txt
+      - name: schema
+        run: psql "$DATABASE_URL" -v ON_ERROR_STOP=1 -f backend/schema.sql
+      - name: tests
+        working-directory: backend
+        run: python -m unittest discover -s tests -t . -v

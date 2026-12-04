@@ -3,7 +3,9 @@
 -- The ledger is append-only: triggers plus revoked privileges, so a mistaken
 -- posting is corrected by a reversing entry, never by editing history.
 
-CREATE EXTENSION IF NOT EXISTS pgcrypto;
+-- gen_random_uuid() is built into PostgreSQL 13 and later, so no extension is
+-- required. (pgcrypto was listed here but nothing in this schema used it, and
+-- it made `psql -f schema.sql` fail wherever the extension was unavailable.)
 
 -- ─────────────────────────── staff and access ───────────────────────────
 CREATE TABLE IF NOT EXISTS roles (
@@ -268,6 +270,34 @@ ON CONFLICT (code) DO NOTHING;
 -- Receipts, invoices and booking refs are issued inside the same transaction
 -- as the row they belong to, so a rollback never burns a number and two desks
 -- never issue the same one.
+-- ─────────────────────────── change tracking ───────────────────────────
+-- The pull feed has to see edits, not only inserts: a check-in or a payment
+-- changes a row that already exists. Every syncable table carries updated_at,
+-- and a trigger keeps it honest.
+CREATE OR REPLACE FUNCTION touch_updated_at() RETURNS trigger AS $$
+BEGIN
+    NEW.updated_at = now();
+    RETURN NEW;
+END;
+$$ LANGUAGE plpgsql;
+
+ALTER TABLE guests   ADD COLUMN IF NOT EXISTS updated_at timestamptz NOT NULL DEFAULT now();
+ALTER TABLE rooms    ADD COLUMN IF NOT EXISTS updated_at timestamptz NOT NULL DEFAULT now();
+ALTER TABLE bookings ADD COLUMN IF NOT EXISTS updated_at timestamptz NOT NULL DEFAULT now();
+ALTER TABLE payments ADD COLUMN IF NOT EXISTS updated_at timestamptz NOT NULL DEFAULT now();
+ALTER TABLE invoices ADD COLUMN IF NOT EXISTS updated_at timestamptz NOT NULL DEFAULT now();
+
+DROP TRIGGER IF EXISTS touch_guests   ON guests;
+CREATE TRIGGER touch_guests   BEFORE UPDATE ON guests   FOR EACH ROW EXECUTE FUNCTION touch_updated_at();
+DROP TRIGGER IF EXISTS touch_rooms    ON rooms;
+CREATE TRIGGER touch_rooms    BEFORE UPDATE ON rooms    FOR EACH ROW EXECUTE FUNCTION touch_updated_at();
+DROP TRIGGER IF EXISTS touch_bookings ON bookings;
+CREATE TRIGGER touch_bookings BEFORE UPDATE ON bookings FOR EACH ROW EXECUTE FUNCTION touch_updated_at();
+DROP TRIGGER IF EXISTS touch_payments ON payments;
+CREATE TRIGGER touch_payments BEFORE UPDATE ON payments FOR EACH ROW EXECUTE FUNCTION touch_updated_at();
+DROP TRIGGER IF EXISTS touch_invoices ON invoices;
+CREATE TRIGGER touch_invoices BEFORE UPDATE ON invoices FOR EACH ROW EXECUTE FUNCTION touch_updated_at();
+
 CREATE TABLE IF NOT EXISTS counters (
     name  text PRIMARY KEY,
     value bigint NOT NULL DEFAULT 0

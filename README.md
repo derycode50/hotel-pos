@@ -38,7 +38,10 @@ Default login:
 - Username: `admin`
 - Password: `admin123`
 
-Change the default password and create role-specific users after the first login.
+Create role-specific users in **User Management** after the first login. The seeded
+`admin` / `admin123` account exists on every fresh database, so a real install must
+either change that password or stop using the account. There is no password-change
+screen in the app yet (see Known gaps).
 
 ## Tests
 
@@ -53,6 +56,22 @@ pyinstaller hotel.spec
 ```
 
 The executable is created in `dist\DerycodeHotel.exe`.
+
+## Known gaps
+
+These are real and not hidden:
+
+1. The desktop app still talks to its own SQLite file directly. The repository
+   seam (`repository.py`, `api_repository.py`) and the `backend/` server exist and
+   are tested, but `main.py` constructs `Database()` and never calls
+   `make_repository()`. Setting `HOTEL_BACKEND=api` therefore changes nothing yet.
+2. The app has no screen to change a password, cancel a booking, void or refund a
+   payment, edit a guest, or delete a room. The database supports the states; the
+   interface does not offer them.
+3. `backend/schema.sql` is the only migration. There is no versioned migration
+   step, so an existing server database is changed by re-running that file.
+4. Tax is zero at the server and comes from the `tax_rate` setting on the desktop.
+   The two ledgers disagree whenever that setting is not zero.
 
 ## Backup and restore
 

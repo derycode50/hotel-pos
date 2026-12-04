@@ -15,6 +15,8 @@ import webbrowser
 from PIL import Image, ImageTk
 
 from hotel_app import Database, APP_DIR, money
+from repository import make_repository
+
 from update_checker import fetch_newer_release, release_page_url
 
 
@@ -36,7 +38,9 @@ class HotelApp(tk.Tk):
             pass
         self.geometry("1280x820")
         self.minsize(1080, 700)
-        self.db = Database()
+        # The seam: HOTEL_BACKEND picks the data layer (sqlite, api, firebase).
+        # Unset, this is the same local Database() the app has always used.
+        self.db = make_repository()
         self.user = None
         self.update_result_queue = Queue()
         self.update_check_in_progress = False

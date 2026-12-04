@@ -57,14 +57,28 @@ pyinstaller hotel.spec
 
 The executable is created in `dist\DerycodeHotel.exe`.
 
+## Cloud backends
+
+The desk works offline by design: it always writes to its local file first, then
+mirrors to the cloud. Two cloud backends are included.
+
+`HOTEL_BACKEND=firebase` puts Firestore behind the desk, with one Firestore
+subtree per branch, so the owner can read the books from anywhere and two hotels
+can share a project without sharing a ledger. Setup, data shape, security model
+and costs are in FIREBASE.md.
+
+`HOTEL_BACKEND=api` points at the Postgres server in `backend/` instead. It is
+tested but not yet reconciled with the desk's integer ids; see `backend/README.md`.
+
 ## Known gaps
 
 These are real and not hidden:
 
-1. The desktop app still talks to its own SQLite file directly. The repository
-   seam (`repository.py`, `api_repository.py`) and the `backend/` server exist and
-   are tested, but `main.py` constructs `Database()` and never calls
-   `make_repository()`. Setting `HOTEL_BACKEND=api` therefore changes nothing yet.
+1. The screens now open through the seam (`make_repository()`), so
+   `HOTEL_BACKEND` selects the data layer: `sqlite` (default), `api` (the
+   `backend/` Postgres server) or `firebase` (Firestore, see `FIREBASE.md`).
+   The two remote backends mirror writes and pull changes, but the money rules
+   still run on the desk.
 2. The app has no screen to change a password, cancel a booking, void or refund a
    payment, edit a guest, or delete a room. The database supports the states; the
    interface does not offer them.

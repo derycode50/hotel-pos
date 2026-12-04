@@ -640,7 +640,10 @@ class Database:
             deposit_amount = money(deposit)
             if deposit_amount < 0 or deposit_amount > gross - discount_amount:
                 raise ValueError("Deposit must be between zero and the booking total.")
-            ref = f"BK-{datetime.now().strftime('%Y%m%d%H%M%S')}-{guest_id}"
+            # Microseconds, like receipts already use: a reference is also a
+            # document id in the cloud, so two desks booking in the same second
+            # must not produce the same one and overwrite each other.
+            ref = f"BK-{datetime.now().strftime('%Y%m%d%H%M%S%f')}-{guest_id}"
             rate = float(gross - discount_amount)
             cursor = self.conn.execute(
                 """INSERT INTO bookings(booking_ref,guest_id,room_id,room_type_id,arrival_date,
@@ -738,7 +741,7 @@ class Database:
                     f"Unpaid balance of {self.setting('currency')} {balance_before} must not be silently discarded."
                 )
             paid += final
-            invoice_number = f"INV-{datetime.now().strftime('%Y%m%d%H%M%S')}"
+            invoice_number = f"INV-{datetime.now().strftime('%Y%m%d%H%M%S%f')}"
             created_at = datetime.now().isoformat(timespec="seconds")
             invoice = self.conn.execute(
                 """INSERT INTO invoices(invoice_number,booking_id,guest_id,subtotal,tax,total,paid,balance,created_at)

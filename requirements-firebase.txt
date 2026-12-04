@@ -1,0 +1,4 @@
+# Only for desks that run with HOTEL_BACKEND=firebase. It is a separate file
+# because firebase-admin pulls gRPC, which is roughly 50 MB and pointless for a
+# hotel that keeps its data locally.
+firebase-admin>=6.5

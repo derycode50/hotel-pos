@@ -4,13 +4,15 @@ The interface is deliberately small and business-shaped: book a room, take a
 payment, check someone in. It is not a table wrapper, so a different backend
 can be dropped in without the screens noticing.
 
-Today two implementations exist:
+Three implementations exist:
 
-  SqliteRepository  the local file the app has always used, still the default
-  ApiRepository     the hotel's own Postgres server over HTTP, with an offline
-                    queue so a dropped connection never blocks the desk
+  SqliteRepository    the local file the app has always used, still the default
+  ApiRepository       the hotel's own Postgres server over HTTP, with an offline
+                      queue so a dropped connection never blocks the desk
+  FirebaseRepository  Firestore as the cloud of record, same offline queue, and
+                      a tenant is a path rather than a column
 
-Choose with the HOTEL_BACKEND environment variable (sqlite or api).
+Choose with the HOTEL_BACKEND environment variable (sqlite, api or firebase).
 """
 from __future__ import annotations
 
@@ -22,6 +24,17 @@ from typing import Any
 
 class Repository(ABC):
     """Everything the interface is allowed to ask of the data layer."""
+
+    # A screen sometimes reaches past the seam: it wants `db.conn` for a list
+    # query, or a helper the seam has no business naming. Those calls go to the
+    # local database, so wiring a backend in does not mean rewriting 45
+    # statements in main.py first.
+    def __getattr__(self, name: str):
+        for attribute in ("local", "db"):
+            target = self.__dict__.get(attribute)
+            if target is not None:
+                return getattr(target, name)
+        raise AttributeError(f"{type(self).__name__!s} has no attribute {name!r}")
 
     # ── the screens' own queries, by name ──
     # The interface never writes SQL. It asks for a named result, and each
@@ -183,7 +196,7 @@ def make_repository(db=None, db_path: str | None = None) -> Repository:
     """Pick the implementation the hotel is configured for.
 
     The default stays local SQLite. Nothing changes for an existing install
-    until someone sets HOTEL_BACKEND=api and points HOTEL_API_URL at the server.
+    until someone sets HOTEL_BACKEND and points it at a server or a project.
     """
     from hotel_app import Database
 
@@ -196,6 +209,15 @@ def make_repository(db=None, db_path: str | None = None) -> Repository:
             local=local,
             base_url=os.environ.get("HOTEL_API_URL", "http://127.0.0.1:8000"),
             token=os.environ.get("HOTEL_API_TOKEN", ""),
+        )
+
+    if backend == "firebase":
+        from firebase_repository import FirebaseRepository
+        return FirebaseRepository(
+            local=local,
+            project_id=os.environ.get("FIREBASE_PROJECT_ID", ""),
+            credentials_path=os.environ.get("FIREBASE_CREDENTIALS", ""),
+            tenant=os.environ.get("HOTEL_TENANT_ID", "default"),
         )
 
     from sqlite_repository import SqliteRepository

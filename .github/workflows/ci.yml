@@ -16,9 +16,9 @@ jobs:
           python-version: "3.12"
       - name: tkinter, for importing the app
         run: sudo apt-get update && sudo apt-get install -y python3-tk
-      - run: pip install -r requirements.txt
+      - run: pip install -r requirements.txt -r requirements-firebase.txt
       - name: tests
-        run: python -m unittest -v test_hotel_app test_api_repository
+        run: python -m unittest -v test_hotel_app test_api_repository test_firebase_repository
 
   backend:
     name: hotel server

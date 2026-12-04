@@ -7,8 +7,18 @@ a = Analysis(
     ['main.py'],
     pathex=[],
     binaries=[],
+    # assets/DerycodeHotel.ico is not in the repository; drop this line or add
+    # the icon, otherwise the build stops with "Unable to find ...".
     datas=[('assets\\DerycodeHotel.ico', 'assets')],
-    hiddenimports=[],
+    # The backends are imported lazily, inside make_repository(), so PyInstaller
+    # cannot see them. Without these lines a bundled app that is pointed at
+    # HOTEL_BACKEND=firebase or =api fails at runtime with ImportError.
+    hiddenimports=[
+        'repository',
+        'sqlite_repository',
+        'api_repository',
+        'firebase_repository',
+    ],
     hookspath=[],
     hooksconfig={},
     runtime_hooks=[],

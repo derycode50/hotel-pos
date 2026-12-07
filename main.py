@@ -15,12 +15,10 @@ import webbrowser
 from PIL import Image, ImageTk
 
 from hotel_app import Database, APP_DIR, money
-from repository import make_repository
-
 from update_checker import fetch_newer_release, release_page_url
 
 
-APP_VERSION = "1.6.0"
+APP_VERSION = "1.5.0-beta.4"
 
 
 class HotelApp(tk.Tk):
@@ -29,18 +27,10 @@ class HotelApp(tk.Tk):
         self.option_add("*Font", ("Segoe UI", 11))
         self.title(f"Derycode Hotel Management {APP_VERSION}")
         icon_path = Path(APP_DIR) / "assets" / "DerycodeHotel.ico"
-        # A missing or unreadable icon must never stop the hotel opening: this
-        # used to raise TclError on any install that shipped without assets.
-        try:
-            if icon_path.is_file():
-                self.iconbitmap(default=str(icon_path))
-        except tk.TclError:
-            pass
+        self.iconbitmap(default=str(icon_path))
         self.geometry("1280x820")
         self.minsize(1080, 700)
-        # The seam: HOTEL_BACKEND picks the data layer (sqlite, api, firebase).
-        # Unset, this is the same local Database() the app has always used.
-        self.db = make_repository()
+        self.db = Database()
         self.user = None
         self.update_result_queue = Queue()
         self.update_check_in_progress = False
@@ -215,7 +205,7 @@ class HotelApp(tk.Tk):
         tk.Label(nav, text="HOTEL OPERATIONS", fg="#b9c9d8", bg=colors["primary"],
                  font=("Segoe UI", 10, "bold")).pack(anchor="w", padx=21, pady=(0, 22))
         groups = [
-            ("OVERVIEW", [("Front Desk", self.front_desk), ("Dashboard", self.dashboard)]),
+            ("OVERVIEW", [("Dashboard", self.dashboard)]),
             ("GUEST MANAGEMENT", [("Guests", self.guests), ("Bookings", self.bookings)]),
             ("FRONT DESK", [("Check-in", self.checkin), ("Check-out", self.checkout)]),
             ("ROOM MANAGEMENT", [
@@ -234,8 +224,8 @@ class HotelApp(tk.Tk):
         role = self.user["role"]
         allowed = {
             "Housekeeping Staff": {"Dashboard", "Rooms", "Housekeeping", "Maintenance", "Database Backup"},
-            "Receptionist": {"Front Desk", "Dashboard", "Rooms", "Guests", "Bookings", "Check-in", "Check-out", "Payments", "Reports", "Housekeeping", "Maintenance"},
-            "Cashier": {"Front Desk", "Dashboard", "Guests", "Payments", "Reports", "Database Backup"},
+            "Receptionist": {"Dashboard", "Rooms", "Guests", "Bookings", "Check-in", "Check-out", "Payments", "Reports", "Housekeeping", "Maintenance"},
+            "Cashier": {"Dashboard", "Guests", "Payments", "Reports", "Database Backup"},
             "Accountant": {"Dashboard", "Accounting", "Reports", "Database Backup"},
         }
         self.allowed_pages = allowed.get(role)
@@ -323,11 +313,7 @@ class HotelApp(tk.Tk):
         content.columnconfigure(0, weight=1)
         self.content = content
         self.page_actions = {}
-        # A front-desk shift starts on the rack, not on a summary of it.
-        if self.allowed_pages is None or "Front Desk" in self.allowed_pages:
-            self.show_page("Front Desk", self.front_desk)
-        else:
-            self.show_page("Dashboard", self.dashboard)
+        self.show_page("Dashboard", self.dashboard)
         self.after(1200, self.check_for_updates)
 
     def check_for_updates(self, manual=False):
@@ -515,233 +501,6 @@ class HotelApp(tk.Tk):
             tree.column(col, width=max(100, 150 if len(col) > 12 else 100), anchor="w")
         self.insert_table_rows(tree, rows)
         return tree
-
-    # ── front desk: the room rack ────────────────────────────────────────────
-    def room_rack_rows(self):
-        """Every room once, with whoever is in it right now."""
-        return self.db.conn.execute(
-            """
-            SELECT r.id, r.room_number, r.status, r.cleaning_status,
-                   rt.name AS room_type,
-                   b.id AS booking_id, b.booking_ref, b.rate, b.departure_date,
-                   g.full_name,
-                   COALESCE((SELECT SUM(p.amount) FROM payments p
-                              WHERE p.booking_id = b.id AND p.status = 'Completed'), 0) AS paid
-              FROM rooms r
-              JOIN room_types rt ON rt.id = r.room_type_id
-              LEFT JOIN bookings b ON b.id = (
-                    SELECT id FROM bookings WHERE room_id = r.id AND status = 'Checked In'
-                     ORDER BY id DESC LIMIT 1)
-              LEFT JOIN guests g ON g.id = b.guest_id
-             ORDER BY CAST(r.room_number AS INTEGER), r.room_number
-            """
-        ).fetchall()
-
-    @staticmethod
-    def room_tile_style(row, colors):
-        """One glance has to be enough: colour is the status."""
-        if (row["status"] or "") == "Under Maintenance":
-            return "#fdecec", "#c53030", "MAINTENANCE"
-        if row["booking_id"]:
-            return "#e8f1fb", "#2f6fb5", "IN HOUSE"
-        if (row["cleaning_status"] or "") == "Dirty" or row["status"] == "Dirty":
-            return "#fff6e5", "#b7791f", "DIRTY"
-        if (row["status"] or "") == "Reserved":
-            return "#f3eefc", "#6b46c1", "RESERVED"
-        return "#ffffff", "#2f855a", "READY"
-
-    def front_desk(self):
-        """The screen the desk actually lives on: rooms, not menus."""
-        self.clear()
-        colors = self.colors()
-        today = datetime.now().date().isoformat()
-        stats = self.db.dashboard_stats(today)
-        currency = self.db.setting("currency") or "UGX"
-
-        head = tk.Frame(self.content, bg=colors["bg"])
-        head.pack(fill="x", padx=24, pady=(16, 6))
-        left = tk.Frame(head, bg=colors["bg"])
-        left.pack(side="left")
-        tk.Label(left, text="Front Desk", font=("Segoe UI", 24, "bold"),
-                 bg=colors["bg"], fg=colors["text"]).pack(anchor="w")
-        tk.Label(
-            left,
-            text=(f"{stats['occupied']} of {stats['total_rooms']} rooms occupied"
-                  f"   ·   {stats['arrivals']} arriving   ·   {stats['departures']} leaving"
-                  f"   ·   {currency} {stats['revenue_today']:,.0f} taken today"),
-            font=("Segoe UI", 11), bg=colors["bg"], fg=colors["muted"],
-        ).pack(anchor="w", pady=(2, 0))
-
-        right = tk.Frame(head, bg=colors["bg"])
-        right.pack(side="right")
-        tk.Label(right, text=datetime.now().strftime("%a %d %b, %H:%M"),
-                 font=("Segoe UI", 12, "bold"), bg=colors["bg"], fg=colors["text"]).pack(anchor="e")
-        pending = self.db.pending_writes() if hasattr(self.db, "pending_writes") else 0
-        tk.Label(right, text=(f"{pending} waiting to sync" if pending else "in sync"),
-                 font=("Segoe UI", 10), bg=colors["bg"],
-                 fg="#b7791f" if pending else colors["muted"]).pack(anchor="e")
-
-        body = tk.Frame(self.content, bg=colors["bg"])
-        body.pack(fill="both", expand=True, padx=20, pady=(4, 4))
-        body.columnconfigure(0, weight=5)
-        body.columnconfigure(1, weight=2, minsize=300)
-        body.rowconfigure(0, weight=1)
-
-        # ── the rack ──
-        rack_card = tk.Frame(body, bg=colors["card"], highlightbackground=colors["border"],
-                             highlightthickness=1)
-        rack_card.grid(row=0, column=0, sticky="nsew")
-        rack_card.rowconfigure(1, weight=1)
-        rack_card.columnconfigure(0, weight=1)
-        strip = tk.Frame(rack_card, bg=colors["card"])
-        strip.grid(row=0, column=0, sticky="ew", padx=14, pady=(12, 6))
-        tk.Label(strip, text="ROOM RACK", font=("Segoe UI", 10, "bold"),
-                 bg=colors["card"], fg=colors["muted"]).pack(side="left")
-        for label, colour in (("Ready", "#2f855a"), ("In house", "#2f6fb5"),
-                              ("Dirty", "#b7791f"), ("Maintenance", "#c53030")):
-            chip = tk.Label(strip, text=f"  {label}  ", bg=colour, fg="white",
-                            font=("Segoe UI", 8, "bold"))
-            chip.pack(side="right", padx=3)
-
-        canvas = tk.Canvas(rack_card, bg=colors["card"], highlightthickness=0)
-        scroll = ttk.Scrollbar(rack_card, orient="vertical", command=canvas.yview)
-        canvas.configure(yscrollcommand=scroll.set)
-        canvas.grid(row=1, column=0, sticky="nsew", padx=(6, 0), pady=(0, 8))
-        scroll.grid(row=1, column=1, sticky="ns", pady=(0, 8))
-        tiles = tk.Frame(canvas, bg=colors["card"])
-        window = canvas.create_window((0, 0), window=tiles, anchor="nw")
-        tiles.bind("<Configure>", lambda e: canvas.configure(scrollregion=canvas.bbox("all")))
-        canvas.bind("<Configure>", lambda e: canvas.itemconfigure(window, width=e.width))
-        canvas.bind_all("<MouseWheel>", lambda e: canvas.yview_scroll(int(-e.delta / 120), "units"))
-
-        rows = self.room_rack_rows()
-        per_row = 5
-        for index, row in enumerate(rows):
-            background, edge, chip_text = self.room_tile_style(row, colors)
-            tile = tk.Frame(tiles, bg=background, highlightbackground=edge,
-                            highlightthickness=1, cursor="hand2")
-            tile.grid(row=index // per_row, column=index % per_row, padx=6, pady=6, sticky="nsew")
-            tiles.columnconfigure(index % per_row, weight=1, uniform="rack")
-            tk.Frame(tile, bg=edge, height=3).pack(fill="x")
-            inner = tk.Frame(tile, bg=background)
-            inner.pack(fill="both", expand=True, padx=10, pady=8)
-            top = tk.Frame(inner, bg=background)
-            top.pack(fill="x")
-            tk.Label(top, text=row["room_number"], font=("Segoe UI", 19, "bold"),
-                     bg=background, fg=colors["text"]).pack(side="left")
-            tk.Label(top, text=chip_text, font=("Segoe UI", 7, "bold"), bg=edge,
-                     fg="white").pack(side="right")
-            tk.Label(inner, text=row["room_type"], font=("Segoe UI", 9),
-                     bg=background, fg=colors["muted"], anchor="w").pack(fill="x")
-            guest = row["full_name"] or ("Not assigned" if not row["booking_id"] else "")
-            tk.Label(inner, text=guest, font=("Segoe UI", 10, "bold" if row["full_name"] else "normal"),
-                     bg=background, fg=colors["text"], anchor="w",
-                     wraplength=150).pack(fill="x", pady=(6, 0))
-            if row["booking_id"]:
-                owed = float(row["rate"] or 0) - float(row["paid"] or 0)
-                if owed > 0.5:
-                    tk.Label(inner, text=f"owes {currency} {owed:,.0f}", font=("Segoe UI", 9, "bold"),
-                             bg=background, fg="#c53030", anchor="w").pack(fill="x")
-                else:
-                    tk.Label(inner, text="settled", font=("Segoe UI", 9), bg=background,
-                             fg="#2f855a", anchor="w").pack(fill="x")
-            for widget in (tile, inner, top):
-                widget.bind("<Button-1>", lambda e, r=row: self.room_actions(r))
-
-        # ── today's movements ──
-        side = tk.Frame(body, bg=colors["bg"])
-        side.grid(row=0, column=1, sticky="nsew", padx=(12, 0))
-        side.rowconfigure(0, weight=1)
-        side.rowconfigure(1, weight=1)
-        side.columnconfigure(0, weight=1)
-        self.desk_list(
-            side, 0, "ARRIVING TODAY",
-            self.db.conn.execute(
-                """SELECT g.full_name, r.room_number, b.booking_ref
-                     FROM bookings b JOIN guests g ON g.id = b.guest_id
-                     LEFT JOIN rooms r ON r.id = b.room_id
-                    WHERE b.arrival_date = ? AND b.status IN ('Confirmed','Reserved')
-                    ORDER BY b.id""", (today,)).fetchall(),
-            ("guest", "room"), self.checkin, "No arrivals left today",
-        )
-        self.desk_list(
-            side, 1, "LEAVING TODAY",
-            self.db.conn.execute(
-                """SELECT g.full_name, r.room_number, b.booking_ref
-                     FROM bookings b JOIN guests g ON g.id = b.guest_id
-                     LEFT JOIN rooms r ON r.id = b.room_id
-                    WHERE b.departure_date = ? AND b.status = 'Checked In'
-                    ORDER BY b.id""", (today,)).fetchall(),
-            ("guest", "room"), self.checkout, "Nobody due out",
-        )
-
-        bar = tk.Frame(self.content, bg=colors["bg"])
-        bar.pack(fill="x", padx=24, pady=(0, 10))
-        for label, page in (("New booking", self.bookings), ("Register guest", self.guests),
-                            ("Take payment", self.payments), ("Housekeeping", self.housekeeping)):
-            ttk.Button(bar, text=label, command=page).pack(side="left", padx=(0, 6))
-
-    def desk_list(self, parent, row, title, rows, fields, page, empty):
-        """A short list with a count, because the desk needs numbers, not prose."""
-        colors = self.colors()
-        card = tk.Frame(parent, bg=colors["card"], highlightbackground=colors["border"],
-                        highlightthickness=1)
-        card.grid(row=row, column=0, sticky="nsew", pady=(0, 10))
-        head = tk.Frame(card, bg=colors["card"])
-        head.pack(fill="x", padx=12, pady=(10, 4))
-        tk.Label(head, text=title, font=("Segoe UI", 10, "bold"), bg=colors["card"],
-                 fg=colors["muted"]).pack(side="left")
-        tk.Label(head, text=str(len(rows)), font=("Segoe UI", 11, "bold"), bg=colors["card"],
-                 fg=colors["text"]).pack(side="right")
-        if not rows:
-            tk.Label(card, text=empty, font=("Segoe UI", 10), bg=colors["card"],
-                     fg=colors["muted"]).pack(anchor="w", padx=12, pady=(0, 12))
-            return
-        for item in rows[:6]:
-            line = tk.Frame(card, bg=colors["card"], cursor="hand2")
-            line.pack(fill="x", padx=12, pady=2)
-            name = item[fields[0]] if fields[0] in item.keys() else ""
-            room = item[fields[1]] if fields[1] in item.keys() else ""
-            tk.Label(line, text=name, font=("Segoe UI", 11), bg=colors["card"],
-                     fg=colors["text"], anchor="w").pack(side="left")
-            tk.Label(line, text=room or "", font=("Segoe UI", 10, "bold"), bg=colors["card"],
-                     fg=colors["accent"]).pack(side="right")
-            line.bind("<Button-1>", lambda e, target=page: target())
-        if len(rows) > 6:
-            tk.Label(card, text=f"+{len(rows) - 6} more", font=("Segoe UI", 9),
-                     bg=colors["card"], fg=colors["muted"]).pack(anchor="w", padx=12, pady=(2, 10))
-        else:
-            tk.Frame(card, bg=colors["card"], height=6).pack()
-
-    def room_actions(self, row):
-        """One click on a room offers only what that room needs."""
-        colors = self.colors()
-        window = tk.Toplevel(self)
-        window.title(f"Room {row['room_number']}")
-        window.configure(bg=colors["bg"])
-        window.geometry("360x300")
-        window.transient(self)
-        tk.Label(window, text=f"Room {row['room_number']}", font=("Segoe UI", 18, "bold"),
-                 bg=colors["bg"], fg=colors["text"]).pack(anchor="w", padx=18, pady=(16, 0))
-        tk.Label(window, text=f"{row['room_type']}   ·   {row['status']}",
-                 font=("Segoe UI", 10), bg=colors["bg"], fg=colors["muted"]).pack(anchor="w", padx=18)
-        if row["booking_id"]:
-            tk.Label(window, text=f"{row['full_name']}   ({row['booking_ref']})",
-                     font=("Segoe UI", 11, "bold"), bg=colors["bg"],
-                     fg=colors["text"]).pack(anchor="w", padx=18, pady=(10, 0))
-
-        actions = []
-        if row["booking_id"]:
-            actions += [("Check this guest out", self.checkout), ("Take a payment", self.payments)]
-        else:
-            actions += [("Check a guest in", self.checkin), ("Book this room", self.bookings)]
-        actions += [("Room and cleaning", self.housekeeping), ("Maintenance", self.maintenance)]
-        for label, page in actions:
-            def go(target=page):
-                window.destroy()
-                self.show_page(getattr(target, "__name__", "Dashboard").replace("_", " ").title(), target)
-            ttk.Button(window, text=label, command=go).pack(fill="x", padx=18, pady=4)
-        ttk.Button(window, text="Close", command=window.destroy).pack(fill="x", padx=18, pady=(10, 4))
 
     def dashboard(self):
         self.clear()
@@ -1227,9 +986,7 @@ class HotelApp(tk.Tk):
                 if existing:
                     messagebox.showerror("Duplicate guest", "A guest with this telephone number already exists.")
                     return
-                # Seconds are not fine enough: two guests registered back to back
-                # in the same second collided on the UNIQUE guest_ref.
-                ref = f"G-{datetime.now().strftime('%Y%m%d%H%M%S%f')}"
+                ref = f"G-{datetime.now().strftime('%Y%m%d%H%M%S')}"
                 self.db.conn.execute(
                     """INSERT INTO guests(guest_ref,full_name,gender,phone,email,nationality,address,id_type,
                        id_number,emergency_contact,created_at)
@@ -1313,13 +1070,8 @@ class HotelApp(tk.Tk):
             ], start=3):
                 ttk.Label(grid, text=label).grid(row=i, column=0, sticky="w", pady=7)
                 fields[key] = ttk.Entry(grid, width=40)
-                default = {
-                    "arrival": datetime.now().date().isoformat(),
-                    # tomorrow, so the prefilled form is a valid stay rather than
-                    # one the app refuses with "departure must be after arrival"
-                    "departure": (datetime.now().date() + timedelta(days=1)).isoformat(),
-                }.get(key, "0")
-                fields[key].insert(0, default)
+                fields[key].insert(0, datetime.now().date().isoformat() if key == "arrival" else
+                                   (datetime.now().date().replace().isoformat() if key == "departure" else "0"))
                 fields[key].grid(row=i, column=1)
             def save():
                 try:

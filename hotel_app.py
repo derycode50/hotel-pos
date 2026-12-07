@@ -302,15 +302,6 @@ class Database:
                 "INSERT INTO room_types(name,base_price,capacity,facilities) VALUES (?,?,?,?)", types
             )
 
-    def _begin(self):
-        """Start a write transaction, unless the caller already opened one.
-
-        sqlite3 refuses BEGIN inside a transaction, so a screen that wrote a row
-        and then called one of the money methods crashed with OperationalError.
-        """
-        if not self.conn.in_transaction:
-            self.conn.execute("BEGIN IMMEDIATE")
-
     def log(self, user_id, action, details=""):
         transaction_active = self.conn.in_transaction
         self.conn.execute(
@@ -569,7 +560,7 @@ class Database:
         return f"RCPT-{timestamp}-{booking_id}-{uuid4().hex}"
 
     def record_payment(self, booking_id, user_id, amount, payment_method):
-        self._begin()
+        self.conn.execute("BEGIN IMMEDIATE")
         try:
             booking = self.conn.execute(
                 "SELECT guest_id,status FROM bookings WHERE id=?", (booking_id,)
@@ -612,7 +603,7 @@ class Database:
         departure_date = date.fromisoformat(departure)
         if departure_date <= arrival_date:
             raise ValueError("Departure date must be after arrival date.")
-        self._begin()
+        self.conn.execute("BEGIN IMMEDIATE")
         try:
             if room_id:
                 if self.booking_overlap(room_id, arrival, departure):
@@ -640,10 +631,7 @@ class Database:
             deposit_amount = money(deposit)
             if deposit_amount < 0 or deposit_amount > gross - discount_amount:
                 raise ValueError("Deposit must be between zero and the booking total.")
-            # Microseconds, like receipts already use: a reference is also a
-            # document id in the cloud, so two desks booking in the same second
-            # must not produce the same one and overwrite each other.
-            ref = f"BK-{datetime.now().strftime('%Y%m%d%H%M%S%f')}-{guest_id}"
+            ref = f"BK-{datetime.now().strftime('%Y%m%d%H%M%S')}-{guest_id}"
             rate = float(gross - discount_amount)
             cursor = self.conn.execute(
                 """INSERT INTO bookings(booking_ref,guest_id,room_id,room_type_id,arrival_date,
@@ -686,7 +674,7 @@ class Database:
         overlap = self.booking_overlap(room_id, booking["arrival_date"], booking["departure_date"], booking_id)
         if overlap:
             raise ValueError("Room has a conflicting booking.")
-        self._begin()
+        self.conn.execute("BEGIN")
         try:
             self.conn.execute(
                 "INSERT INTO checkins(booking_id,room_id,checked_in_at,checked_in_by) VALUES (?,?,?,?)",
@@ -701,7 +689,7 @@ class Database:
             raise
 
     def checkout(self, booking_id, user_id, final_payment, payment_method):
-        self._begin()
+        self.conn.execute("BEGIN IMMEDIATE")
         try:
             booking = self.conn.execute(
                 "SELECT * FROM bookings WHERE id=?", (booking_id,)
@@ -741,7 +729,7 @@ class Database:
                     f"Unpaid balance of {self.setting('currency')} {balance_before} must not be silently discarded."
                 )
             paid += final
-            invoice_number = f"INV-{datetime.now().strftime('%Y%m%d%H%M%S%f')}"
+            invoice_number = f"INV-{datetime.now().strftime('%Y%m%d%H%M%S')}"
             created_at = datetime.now().isoformat(timespec="seconds")
             invoice = self.conn.execute(
                 """INSERT INTO invoices(invoice_number,booking_id,guest_id,subtotal,tax,total,paid,balance,created_at)

@@ -38,10 +38,7 @@ Default login:
 - Username: `admin`
 - Password: `admin123`
 
-Create role-specific users in **User Management** after the first login. The seeded
-`admin` / `admin123` account exists on every fresh database, so a real install must
-either change that password or stop using the account. There is no password-change
-screen in the app yet (see Known gaps).
+Change the default password and create role-specific users after the first login.
 
 ## Tests
 
@@ -56,36 +53,6 @@ pyinstaller hotel.spec
 ```
 
 The executable is created in `dist\DerycodeHotel.exe`.
-
-## Cloud backends
-
-The desk works offline by design: it always writes to its local file first, then
-mirrors to the cloud. Two cloud backends are included.
-
-`HOTEL_BACKEND=firebase` puts Firestore behind the desk, with one Firestore
-subtree per branch, so the owner can read the books from anywhere and two hotels
-can share a project without sharing a ledger. Setup, data shape, security model
-and costs are in FIREBASE.md.
-
-`HOTEL_BACKEND=api` points at the Postgres server in `backend/` instead. It is
-tested but not yet reconciled with the desk's integer ids; see `backend/README.md`.
-
-## Known gaps
-
-These are real and not hidden:
-
-1. The screens now open through the seam (`make_repository()`), so
-   `HOTEL_BACKEND` selects the data layer: `sqlite` (default), `api` (the
-   `backend/` Postgres server) or `firebase` (Firestore, see `FIREBASE.md`).
-   The two remote backends mirror writes and pull changes, but the money rules
-   still run on the desk.
-2. The app has no screen to change a password, cancel a booking, void or refund a
-   payment, edit a guest, or delete a room. The database supports the states; the
-   interface does not offer them.
-3. `backend/schema.sql` is the only migration. There is no versioned migration
-   step, so an existing server database is changed by re-running that file.
-4. Tax is zero at the server and comes from the `tax_rate` setting on the desktop.
-   The two ledgers disagree whenever that setting is not zero.
 
 ## Backup and restore
 

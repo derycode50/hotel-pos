@@ -3,82 +3,98 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Management Dashboard</title>
+<title>Derycode Hotel</title>
 <link rel="stylesheet" href="styles.css">
 </head>
 <body>
-<header class="bar">
-  <div class="brand">
-    <span class="mark">DH</span>
-    <div>
-      <h1 id="hotel-name">Derycode Hotel</h1>
-      <p class="sub" id="branch-line">Management dashboard</p>
-    </div>
-  </div>
-  <div class="controls">
-    <select id="branch" aria-label="Branch"></select>
-    <span class="pill" id="mode-pill">connecting</span>
-    <button id="signout" hidden>Sign out</button>
-  </div>
-</header>
 
-<main>
-  <section class="kpis" id="kpis" aria-label="Key figures"></section>
-
-  <section class="split">
-    <div class="panel">
-      <div class="panel-head">
-        <h2>Revenue, last 14 days</h2>
-        <span class="hint" id="revenue-total"></span>
-      </div>
-      <div id="chart" class="chart"></div>
-    </div>
-    <div class="panel">
-      <div class="panel-head"><h2>Where the money came from</h2><span class="hint">today</span></div>
-      <div id="methods" class="methods"></div>
-    </div>
-  </section>
-
-  <section class="split">
-    <div class="panel">
-      <div class="panel-head"><h2>Arriving today</h2><span class="hint" id="arrivals-count"></span></div>
-      <div id="arrivals" class="rows"></div>
-    </div>
-    <div class="panel">
-      <div class="panel-head"><h2>Leaving today</h2><span class="hint" id="departures-count"></span></div>
-      <div id="departures" class="rows"></div>
-    </div>
-  </section>
-
-  <section class="split">
-    <div class="panel wide">
-      <div class="panel-head"><h2>Unpaid balances</h2><span class="hint" id="arrears-total"></span></div>
-      <div id="arrears" class="rows"></div>
-    </div>
-    <div class="panel">
-      <div class="panel-head"><h2>Latest payments</h2><span class="hint">live</span></div>
-      <div id="payments" class="rows compact"></div>
-    </div>
-  </section>
-
-  <footer>
-    <p>Read only. Work is done at the front desk; this page watches it.</p>
-    <p id="stamp" class="hint"></p>
-  </footer>
-</main>
-
-<div id="login" class="gate" hidden>
-  <form class="card">
-    <h2>Management sign in</h2>
-    <p class="hint">Owners and managers only. The desk app is a separate program.</p>
-    <label>Email <input type="email" id="email" autocomplete="username" required></label>
-    <label>Password <input type="password" id="password" autocomplete="current-password" required></label>
-    <button type="submit">Sign in</button>
-    <p class="error" id="login-error"></p>
+<div id="login" class="login">
+  <form id="login-form" class="login-card">
+    <div class="mark">DH</div>
+    <h1>Derycode Hotel</h1>
+    <p class="sub">Sign in to the hotel system</p>
+    <label>Email<input id="email" type="email" autocomplete="username" required></label>
+    <label>Password<input id="password" type="password" autocomplete="current-password" required></label>
+    <button type="submit" class="primary">Sign in</button>
+    <p id="login-error" class="error"></p>
   </form>
 </div>
 
-<script src="config.js"></script>
-<script type="module" src="app.js"></script>
+<div id="app" class="app" hidden>
+  <header class="bar">
+    <div class="brand">
+      <span class="mark small">DH</span>
+      <div>
+        <h1 id="hotel-name">Derycode Hotel</h1>
+        <p class="sub" id="who"></p>
+      </div>
+    </div>
+    <nav class="tabs">
+      <button data-view="desk" class="tab active">Front desk</button>
+      <button data-view="bookings" class="tab">Bookings</button>
+      <button data-view="guests" class="tab">Guests</button>
+      <button data-view="payments" class="tab">Payments</button>
+      <button data-view="reports" class="tab">Reports</button>
+    </nav>
+    <div class="controls">
+      <span id="sync-pill" class="pill">connecting</span>
+      <button id="signout" class="ghost">Sign out</button>
+    </div>
+  </header>
+
+  <main>
+    <section id="view-desk" class="view">
+      <div class="kpis" id="kpis"></div>
+      <div class="section-head">
+        <h2>Rooms</h2>
+        <div class="row">
+          <button id="btn-new-booking" class="primary">New booking</button>
+          <button id="btn-new-room" class="ghost">Add room</button>
+        </div>
+      </div>
+      <div id="rack" class="rack"></div>
+    </section>
+
+    <section id="view-bookings" class="view" hidden>
+      <div class="section-head"><h2>Bookings</h2>
+        <button id="btn-new-booking-2" class="primary">New booking</button></div>
+      <div class="table-wrap"><table id="tbl-bookings"></table></div>
+    </section>
+
+    <section id="view-guests" class="view" hidden>
+      <div class="section-head"><h2>Guests</h2>
+        <button id="btn-new-guest" class="primary">Add guest</button></div>
+      <div class="table-wrap"><table id="tbl-guests"></table></div>
+    </section>
+
+    <section id="view-payments" class="view" hidden>
+      <div class="section-head"><h2>Payments</h2>
+        <button id="btn-new-payment" class="primary">Record payment</button></div>
+      <div class="table-wrap"><table id="tbl-payments"></table></div>
+    </section>
+
+    <section id="view-reports" class="view" hidden>
+      <h2>Reports</h2>
+      <div class="kpis" id="report-kpis"></div>
+      <h3>Revenue, last 14 days</h3>
+      <div id="chart" class="chart"></div>
+    </section>
+  </main>
+</div>
+
+<div id="modal" class="modal" hidden>
+  <form id="modal-form" class="modal-card">
+    <h2 id="modal-title"></h2>
+    <div id="modal-body"></div>
+    <p id="modal-error" class="error"></p>
+    <div class="row end">
+      <button type="button" id="modal-cancel" class="ghost">Cancel</button>
+      <button type="submit" class="primary" id="modal-save">Save</button>
+    </div>
+  </form>
+</div>
+
+<script src="sb-config.js"></script>
+<script src="system.js"></script>
 </body>
 </html>

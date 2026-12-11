@@ -1,48 +1,26 @@
-# Management dashboard
+# Derycode Hotel, the working system
 
-The online half of the system. Owners and managers read; the desk app writes.
+`index.html` is the real hotel system, not a preview. It runs in the browser,
+signs staff in, and reads and writes a Postgres database, so every booking,
+payment and room status is stored on the server and is the same on every device.
 
-## What it shows
+## What works
 
-Occupancy, guests in house, arrivals and departures today, cash taken today,
-unpaid balances, a 14-day revenue chart, where the money came from, the latest
-receipts, and a branch switcher across tenants. Everything comes from the
-Firestore mirror the desk already writes (`hotels/{tenant}/...`).
+* Sign in with a staff account (Supabase Auth). Nothing is readable without one.
+* Front desk room rack: in house, ready, dirty, maintenance, next arrival.
+* New booking with guest, room, dates, rate and deposit, and a clash check that
+  refuses to sell the same room twice for the same nights.
+* Check in, check out, record payment (cash, MTN, Airtel, bank, card).
+* Guests, bookings and payments registers.
+* Reports: occupancy, cash taken today, outstanding balances, 14 day revenue.
 
-## Run it without a project
+Data lives in the Supabase project `hejyndudxtinigbvzolj`, in its own `hotel`
+schema, so it cannot touch the other applications that share that project. The
+browser holds only the publishable key; row level security requires a signed in
+staff account for every read and write.
 
-Serve the folder over HTTP and it loads with demo data, which is how the layout
-was checked:
+## Screens
 
-```
-python3 -m http.server 8765
-```
-
-then open `http://127.0.0.1:8765/`. Opening `index.html` straight from disk will
-not work: browsers block ES modules on `file://`.
-
-## Point it at a real project
-
-1. `cp config.example.js config.js`, fill in the web app config from
-   **Firebase console -> Project settings -> General -> Your apps**.
-2. Enable **Authentication -> Sign-in method -> Email/Password**, and create the
-   manager accounts. Nothing else signs in.
-3. Give those accounts a claim the rules accept, either `manager: true` or
-   `role: "Hotel Manager"`. Custom claims are set with the Admin SDK:
-   `firebase_admin.auth.set_custom_user_claims(uid, {"manager": True})`.
-4. Deploy:
-
-```
-firebase deploy --only hosting,firestore:rules
-```
-
-## Why read only
-
-`firestore.rules` allows reads for a manager token and refuses every client
-write. Money is decided at the desk, in one place, with the ledger's own rules.
-A dashboard that can also write is a second till with weaker checks.
-
-The desk writes with a service account, which bypasses these rules, so the rules
-protect the browser only. See `../FIREBASE.md` section 5 for the full picture and
-for the path to Auth plus Cloud Functions if you ever want management to act, not
-just watch.
+* `/` the system (this page)
+* `/dashboard.html` the older read only management view that reads the desk's
+  Firestore mirror. Kept for reference, not used by the system.

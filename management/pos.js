@@ -167,10 +167,10 @@
 
     if (!s.ready) {
       if (tools) tools.innerHTML = "";
-      body.innerHTML = `<div class="table-wrap" style="padding:18px">
-        <p><strong>Restaurant and bar are not switched on yet.</strong></p>
-        <p class="sub">${esc(s.notice)}</p>
-        <p class="sub">The hotel side, the room rack and the reports are unaffected.</p>
+      body.innerHTML = `<div class="notice">
+        <strong>Restaurant and bar are not switched on yet</strong>
+        <p style="margin:0 0 6px">${esc(s.notice)}</p>
+        <p style="margin:0" class="sub">The room rack, bookings, payments and reports are unaffected.</p>
       </div>`;
       return;
     }
@@ -181,11 +181,18 @@
     const sel = s.tabs.find((t) => t.id === s.sel.tab && t.status === "Open") || null;
     const lines = sel ? s.lines.filter((l) => l.tab_id === sel.id) : [];
     const total = lines.reduce((a, l) => a + lineTotal(l), 0);
+    const label = outlet === "bar" ? "Bar" : "Restaurant";
 
     if (tools) {
       tools.innerHTML = `
-        <button class="ghost" data-pos="outlet" data-v="restaurant" ${outlet === "restaurant" ? "disabled" : ""}>Restaurant</button>
-        <button class="ghost" data-pos="outlet" data-v="bar" ${outlet === "bar" ? "disabled" : ""}>Bar</button>
+        <div class="seg">
+          <button data-pos="outlet" data-v="restaurant" class="${outlet === "restaurant" ? "on" : ""}">Restaurant</button>
+          <button data-pos="outlet" data-v="bar" class="${outlet === "bar" ? "on" : ""}">Bar</button>
+        </div>
+        <label class="sub" style="display:flex;align-items:center;gap:8px">Table or room
+          <input id="pos-table" placeholder="e.g. 4" style="width:104px">
+        </label>
+        <button class="primary" data-pos="open">Open a ${label.toLowerCase()} bill</button>
         ${isManager() ? `<button class="ghost" data-pos="menu">Add menu item</button>` : ""}`;
     }
 
@@ -196,51 +203,54 @@
       ["Bar today", M(todayBy("Bar"))],
     ].map(([k, v]) => `<div class="kpi"><span>${k}</span><strong>${esc(v)}</strong></div>`).join("");
 
-    const tabRows = tabs.map((t) => `<tr>
-        <td><button class="ghost" data-pos="select" data-id="${t.id}">${esc(t.tab_ref)}</button></td>
-        <td>${esc(t.table_no || "-")}</td>
-        <td class="num">${M(tabTotal(t.id))}</td>
-        <td class="muted">${new Date(t.opened_at).toLocaleTimeString("en-GB", { hour: "2-digit", minute: "2-digit" })}</td>
-      </tr>`).join("");
+    const tabChips = tabs.length
+      ? tabs.map((t) => `<button class="tab-chip ${sel && sel.id === t.id ? "on" : ""}" data-pos="select" data-id="${t.id}">
+          <span><span class="ref">${esc(t.tab_ref)}</span><br><span class="meta">${esc(t.table_no ? "Table " + t.table_no : "No table")} · ${new Date(t.opened_at).toLocaleTimeString("en-GB", { hour: "2-digit", minute: "2-digit" })}</span></span>
+          <span class="val">${M(tabTotal(t.id))}</span>
+        </button>`).join("")
+      : `<div class="empty"><strong>No open bills</strong>Open one to start selling.</div>`;
 
-    const lineRows = lines.map((l) => `<tr>
-        <td>${esc(l.name)}</td>
-        <td class="num">${Number(l.qty)}</td>
-        <td class="num">${M(l.unit_price)}</td>
-        <td class="num">${M(lineTotal(l))}</td>
-        <td><button class="ghost" data-pos="del" data-id="${l.id}">Remove</button></td>
-      </tr>`).join("");
+    const billLines = lines.length
+      ? lines.map((l) => `<div class="bill-line">
+          <span><span class="nm">${esc(l.name)}</span><br><span class="qt">${Number(l.qty)} × ${M(l.unit_price)}</span></span>
+          <span class="am">${M(lineTotal(l))}</span>
+          <button data-pos="del" data-id="${l.id}" title="Remove line">Remove</button>
+        </div>`).join("")
+      : `<div class="empty"><strong>${sel ? "Nothing on this bill yet" : "No bill selected"}</strong>${sel ? "Tap a menu item to add it." : "Pick a bill on the left, or open a new one."}</div>`;
 
-    const menuButtons = menu.map((m) => `<button class="ghost" data-pos="add" data-id="${m.id}" style="text-align:left;margin:0 6px 6px 0">
-        ${esc(m.name)}<br><span class="muted">${M(m.price)}</span>
-      </button>`).join("");
+    const menuCards = menu.length
+      ? menu.map((m) => `<button class="menu-item ${m.outlet === "bar" ? "bar" : ""}" data-pos="add" data-id="${m.id}">
+          <strong>${esc(m.name)}</strong><span>${M(m.price)}</span>
+        </button>`).join("")
+      : `<div class="empty"><strong>No items yet</strong>${isManager() ? "Use Add menu item to build this menu." : "Ask the manager to add items."}</div>`;
 
     body.innerHTML = `
       <div class="kpis">${kpi}</div>
-      <div class="row" style="gap:10px;align-items:flex-end;margin:14px 0">
-        <label class="sub">Table or room<input id="pos-table" placeholder="e.g. 4" style="width:110px"></label>
-        <button class="primary" data-pos="open">Open a ${outlet === "bar" ? "bar" : "restaurant"} bill</button>
-      </div>
-      <div class="row" style="gap:16px;align-items:flex-start">
-        <div class="table-wrap" style="flex:1 1 320px">
-          <h3 style="margin:0 0 8px">Open bills</h3>
-          <table><thead><tr><th>Bill</th><th>Table</th><th class="num">Value</th><th>Opened</th></tr></thead>
-          <tbody>${tabRows || `<tr><td colspan="4" class="muted">No open bills. Open one to start selling.</td></tr>`}</tbody></table>
+      <div class="pos-grid" style="margin-top:14px">
+        <div class="pos-panel">
+          <header><h3>${label} menu</h3><span class="sub">${menu.length} item${menu.length === 1 ? "" : "s"}</span></header>
+          <div class="body"><div class="menu-grid">${menuCards}</div></div>
         </div>
-        <div class="table-wrap" style="flex:1 1 360px">
-          <h3 style="margin:0 0 8px">${sel ? esc(sel.tab_ref) + " · " + esc(sel.table_no || "no table") : "Pick a bill"}</h3>
-          <table><thead><tr><th>Item</th><th class="num">Qty</th><th class="num">Price</th><th class="num">Line</th><th></th></tr></thead>
-          <tbody>${lineRows || `<tr><td colspan="5" class="muted">${sel ? "Nothing on this bill yet. Tap the menu below." : "Select a bill from the list."}</td></tr>`}</tbody></table>
-          <p class="num" style="margin:10px 0 0"><strong>Total ${M(total)}</strong></p>
-          ${sel ? `<div class="row" style="gap:8px;margin-top:10px">
-            <select id="pos-method">${["Cash", "MTN Mobile Money", "Airtel Money", "Bank transfer", "Debit card", "Credit card"].map((m) => `<option>${m}</option>`).join("")}</select>
-            <button class="primary" data-pos="settle">Settle and print</button>
-            ${isManager() ? `<button class="ghost" data-pos="void">Void bill</button>` : ""}
-          </div>` : ""}
+        <div class="pos-panel">
+          <header><h3>${sel ? esc(sel.tab_ref) : "Open bills"}</h3>
+            <span class="sub">${tabs.length} open</span></header>
+          <div class="body">
+            ${sel ? `
+              <div style="margin-bottom:6px"><span class="tag">${esc(sel.table_no ? "Table " + sel.table_no : "No table")}</span></div>
+              ${billLines}
+              <div class="bill-total"><span>Total</span><strong>${M(total)}</strong></div>
+              <div style="display:grid;gap:8px;margin-top:12px">
+                <select id="pos-method">${["Cash", "MTN Mobile Money", "Airtel Money", "Bank transfer", "Debit card", "Credit card"].map((m) => `<option>${m}</option>`).join("")}</select>
+                <button class="primary" data-pos="settle" ${lines.length ? "" : "disabled"}>Settle ${M(total)}</button>
+                <div class="row" style="gap:8px">
+                  <button class="ghost" data-pos="back" style="flex:1">Back to bills</button>
+                  ${isManager() ? `<button class="ghost" data-pos="void" style="flex:1">Void bill</button>` : ""}
+                </div>
+              </div>` : `
+              ${tabChips}`}
+          </div>
         </div>
-      </div>
-      <div class="section-head" style="margin-top:18px"><h2>${outlet === "bar" ? "Bar" : "Restaurant"} menu</h2></div>
-      <div>${menuButtons || `<p class="muted">No items on this menu yet.${isManager() ? " Use Add menu item above." : " Ask the manager to add some."}</p>`}</div>`;
+      </div>`;
   }
 
   document.addEventListener("click", async (e) => {
@@ -256,6 +266,7 @@
       if (act === "settle") await settle();
       if (act === "void") await voidTab();
       if (act === "menu") menuModal();
+      if (act === "back") { st().sel.tab = null; render(); }
     } catch (err) { alert(err.message); }
   });
 

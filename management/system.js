@@ -13,7 +13,7 @@ const today = () => new Date().toISOString().slice(0, 10);
 const esc = (s) => String(s == null ? "" : s).replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
 
 function headers(extra = {}) {
-  const h = { apikey: CFG.key, "Accept-Profile": SCHEMA, "Content-Type": "application/json", ...extra };
+  const h = { apikey: CFG.key, "Accept-Profile": SCHEMA, "Content-Profile": SCHEMA, "Content-Type": "application/json", ...extra };
   if (session && session.access_token) h.Authorization = `Bearer ${session.access_token}`;
   return h;
 }
@@ -241,7 +241,7 @@ const ref = (prefix) => `${prefix}-${new Date().toISOString().replace(/\D/g, "")
 
 // ── actions ──────────────────────────────────────────────────────────────────
 function newBooking() {
-  if (!state.guests.length) return openModal("Add a guest first", [], () => {});
+  if (!state.guests.length) { newGuest(); return; }
   openModal("New booking", [
     { name: "guest_id", label: "Guest", type: "select", required: true, options: state.guests.map((g) => ({ value: g.id, label: `${g.full_name}${g.phone ? " · " + g.phone : ""}` })) },
     { name: "room_id", label: "Room", type: "select", required: true, options: state.rooms.map((r) => ({ value: r.id, label: `${r.room_number} · ${r.room_types ? r.room_types.name : ""}` })) },

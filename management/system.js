@@ -5,7 +5,8 @@ const LS = "dery.hotel.session";
 
 let session = JSON.parse(localStorage.getItem(LS) || "null");
 let state = { rooms: [], bookings: [], guests: [], payments: [], settings: {}, staff: [], role: "none" };
-let view = "desk";
+const MODE = document.body.dataset.mode || "desk";
+let view = document.querySelector(".tab.active") ? document.querySelector(".tab.active").dataset.view : "desk";
 
 const $ = (id) => document.getElementById(id);
 const money = (n) => `${state.settings.currency || "UGX"} ${Number(n || 0).toLocaleString()}`;
@@ -122,15 +123,35 @@ const canManage = () => state.role === "ceo" || state.role === "manager";
 const isCeo = () => state.role === "ceo";
 
 function applyRole() {
-  $("tab-directors").hidden = !canManage();
-  $("tab-staff").hidden = !isCeo();
-  if (state.role === "none") {
-    $("who").textContent = `${session.user ? session.user.email : ""} · no hotel role assigned`;
+  const label = { ceo: "CEO and directors", manager: "Manager", receptionist: "Reception desk" }[state.role];
+  const me = state.me && state.me.full_name ? state.me.full_name + " · " : "";
+  $("who").textContent = state.role === "none"
+    ? `${session.user ? session.user.email : ""} · no hotel role assigned`
+    : `${me}${label}`;
+  const allowed = MODE === "admin" ? isCeo() : MODE === "manager" ? canManage() : state.role !== "none";
+  if (!allowed) {
+    $("app").hidden = true;
+    const card = $("denied");
+    if (card) {
+      card.hidden = false;
+      $("denied-msg").textContent = state.role === "none"
+        ? "This account has no hotel role yet. Ask the CEO to give it one."
+        : MODE === "admin"
+          ? "The directors console is for the CEO and directors only. Your account is signed in as " + label + "."
+          : "The manager console is for the manager and the CEO. Your account is signed in as " + label + ".";
+    }
     return;
   }
-  const label = { ceo: "CEO and directors", manager: "Manager", receptionist: "Reception desk" }[state.role];
-  $("who").textContent = `${state.me && state.me.full_name ? state.me.full_name + " · " : ""}${label}`;
-  if ((view === "directors" && !canManage()) || (view === "staff" && !isCeo())) show("desk");
+  if ($("settings-block")) $("settings-block").hidden = !isCeo();
+  if ($("btn-new-room")) $("btn-new-room").hidden = !canManage();
+  if ($("dir-title")) $("dir-title").textContent = MODE === "admin" ? "Directors dashboard" : "Overview";
+  if (view === "directors" && !canManage()) view = "desk";
+  if (view === "staff" && !isCeo()) view = "directors";
+  if (MODE === "admin" && view === "desk") view = "directors";
+  if (MODE === "manager" && view === "desk") view = "directors";
+  document.querySelectorAll(".tab").forEach((x) => x.classList.toggle("active", x.dataset.view === view));
+  document.querySelectorAll(".view").forEach((v) => { v.hidden = v.id !== `view-${view}`; });
+  render();
 }
 
 function show(name) {
@@ -182,7 +203,7 @@ function renderDirectors() {
   const editable = canManage();
   $("tbl-rates").innerHTML = `<thead><tr><th>Type</th><th class="num">Rooms</th><th class="num">Rate</th></tr></thead><tbody>${Object.values(types).map((x) => `<tr><td>${esc(x.name)}</td><td class="num">${x.count}</td><td class="num">${editable ? `<input type="number" step="1000" value="${x.rate}" data-rate-id="${x.id}" style="width:130px;text-align:right">` : money(x.rate)}</td></tr>`).join("")}</tbody>`;
 
-  $("settings-row").innerHTML = editable
+  $("settings-row").innerHTML = isCeo()
     ? `<label>Hotel name<input id="set-name" value="${esc(state.settings.hotel_name || "")}" style="width:240px"></label>
        <label>Currency<input id="set-currency" value="${esc(state.settings.currency || "UGX")}" style="width:100px"></label>
        <button class="primary" id="save-settings">Save</button>`
@@ -232,13 +253,13 @@ function renderStaff() {
 }
 
 function render() {
-  if (view === "desk") renderDesk();
-  if (view === "directors") renderDirectors();
-  if (view === "staff") renderStaff();
-  if (view === "bookings") renderBookings();
-  if (view === "guests") renderGuests();
-  if (view === "payments") renderPayments();
-  if (view === "reports") renderReports();
+  if (view === "desk" && $("rack")) renderDesk();
+  if (view === "directors" && $("dir-kpis")) renderDirectors();
+  if (view === "staff" && $("tbl-staff")) renderStaff();
+  if (view === "bookings" && $("tbl-bookings")) renderBookings();
+  if (view === "guests" && $("tbl-guests")) renderGuests();
+  if (view === "payments" && $("tbl-payments")) renderPayments();
+  if (view === "reports" && $("chart")) renderReports();
 }
 
 function renderDesk() {
@@ -265,6 +286,11 @@ function renderDesk() {
         ${stay ? `<button class="mini" data-act="checkout" data-id="${stay.id}">Check out</button>`
                : `<button class="mini" data-act="checkin" data-id="${r.id}">Check in</button>`}
         <button class="mini ghost" data-act="pay" data-id="${r.id}">Payment</button>
+        ${stay ? "" : `<select class="mini" data-room-state="${r.id}">
+          <option value="Available|Clean" ${r.status === "Available" && r.cleaning_status !== "Dirty" ? "selected" : ""}>Ready</option>
+          <option value="Available|Dirty" ${r.status === "Available" && r.cleaning_status === "Dirty" ? "selected" : ""}>Dirty</option>
+          <option value="Under Maintenance|Clean" ${r.status === "Under Maintenance" ? "selected" : ""}>Out of service</option>
+        </select>`}
       </div>
     </div>`;
   }).join("") || `<p class="muted">No rooms yet. Add your first room.</p>`;
@@ -489,6 +515,7 @@ $("login-form").addEventListener("submit", async (e) => {
 });
 
 $("signout").addEventListener("click", signOut);
+if ($("denied-out")) $("denied-out").addEventListener("click", signOut);
 $("modal-cancel").addEventListener("click", closeModal);
 $("modal-form").addEventListener("submit", (e) => { e.preventDefault(); if (onSave) guard(onSave); });
 $("btn-new-booking").addEventListener("click", newBooking);
@@ -502,6 +529,14 @@ document.querySelectorAll(".tab").forEach((t) => t.addEventListener("click", () 
   if (t.dataset.view === "staff" && !isCeo()) return;
   show(t.dataset.view);
 }));
+
+document.addEventListener("change", async (e) => {
+  const el = e.target.closest("select[data-room-state]");
+  if (!el) return;
+  const [status, cleaning] = el.value.split("|");
+  try { await api(`rooms?id=eq.${el.dataset.roomState}`, { method: "PATCH", body: { status, cleaning_status: cleaning } }); await load(); }
+  catch (err) { alert(err.message); }
+});
 
 async function start() {
   $("login").hidden = true;

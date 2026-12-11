@@ -4,6 +4,19 @@
 signs staff in, and reads and writes a Postgres database, so every booking,
 payment and room status is stored on the server and is the same on every device.
 
+## Three consoles, one database
+
+1. `/` the front desk and motel activities: room rack with check in, check out,
+   payment and housekeeping, bookings, guests, payments.
+2. `/manager.html` the manager console: today's numbers, bookings, guests,
+   payments, reports and the rates the desk sells at.
+3. `/admin.html` the directors console, separate like a website admin panel:
+   month revenue, ADR, RevPAR, outstanding, money by method, arrivals, rates,
+   hotel settings and the staff register with rights.
+
+Each page refuses an account from the wrong group, and the database refuses the
+writes anyway, so the separation holds even if someone edits the page.
+
 ## Three levels of rights
 
 1. CEO and directors, every right: hotel settings, room rates, staff and rights,

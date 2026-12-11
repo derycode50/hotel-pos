@@ -3,16 +3,17 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Derycode Hotel</title>
-<link rel="stylesheet" href="styles.css?v=5">
+<meta name="theme-color" content="#132132">
+<title>Derycode Hotel · Front desk</title>
+<link rel="stylesheet" href="styles.css?v=6">
 </head>
-<body>
+<body data-mode="desk">
 
 <div id="login" class="login">
   <form id="login-form" class="login-card">
     <div class="mark">DH</div>
     <h1>Derycode Hotel</h1>
-    <p class="sub">Sign in to the hotel system</p>
+    <p class="sub">Sign in to the front desk</p>
     <label>Email<input id="email" type="email" autocomplete="username" required></label>
     <label>Password<input id="password" type="password" autocomplete="current-password" required></label>
     <button type="submit" class="primary">Sign in</button>
@@ -20,12 +21,21 @@
   </form>
 </div>
 
+<div id="denied" class="login" hidden>
+  <div class="login-card">
+    <div class="mark">DH</div>
+    <h1>Wrong console</h1>
+    <p class="sub" id="denied-msg"></p>
+    <button id="denied-out" class="primary">Sign out</button>
+  </div>
+</div>
+
 <div id="app" class="app" hidden>
   <header class="bar">
     <div class="brand">
       <span class="mark small">DH</span>
       <div>
-        <h1 id="hotel-name">Derycode Hotel</h1>
+        <h1 id="hotel-name">Front desk</h1>
         <p class="sub" id="who"></p>
       </div>
     </div>
@@ -34,9 +44,6 @@
       <button data-view="bookings" class="tab">Bookings</button>
       <button data-view="guests" class="tab">Guests</button>
       <button data-view="payments" class="tab">Payments</button>
-      <button data-view="reports" class="tab">Reports</button>
-      <button data-view="directors" class="tab" id="tab-directors" hidden>Directors</button>
-      <button data-view="staff" class="tab" id="tab-staff" hidden>Staff</button>
     </nav>
     <div class="controls">
       <span id="sync-pill" class="pill">connecting</span>
@@ -55,6 +62,7 @@
         </div>
       </div>
       <div id="rack" class="rack"></div>
+      <p class="sub">Tap a room to take it, check a guest out, take money, or mark it clean, dirty or out of service.</p>
     </section>
 
     <section id="view-bookings" class="view" hidden>
@@ -74,33 +82,6 @@
         <button id="btn-new-payment" class="primary">Record payment</button></div>
       <div class="table-wrap"><table id="tbl-payments"></table></div>
     </section>
-
-    <section id="view-directors" class="view" hidden>
-      <h2>Directors dashboard</h2>
-      <p class="sub" id="dir-sub"></p>
-      <div class="kpis" id="dir-kpis"></div>
-      <h3>Money by method, this month</h3>
-      <div class="table-wrap"><table id="tbl-methods"></table></div>
-      <h3>Arrivals, next 7 days</h3>
-      <div class="table-wrap"><table id="tbl-arrivals"></table></div>
-      <h3>Room rates</h3>
-      <div class="table-wrap"><table id="tbl-rates"></table></div>
-      <h3>Hotel settings</h3>
-      <div class="row" id="settings-row"></div>
-    </section>
-
-    <section id="view-staff" class="view" hidden>
-      <h2>Staff and rights</h2>
-      <p class="sub">CEO and directors hold every right: settings, rates, staff, receipts, everything. Managers run operations and see the directors dashboard. Reception works bookings, guests and payments only.</p>
-      <div class="table-wrap"><table id="tbl-staff"></table></div>
-    </section>
-
-    <section id="view-reports" class="view" hidden>
-      <h2>Reports</h2>
-      <div class="kpis" id="report-kpis"></div>
-      <h3>Revenue, last 14 days</h3>
-      <div id="chart" class="chart"></div>
-    </section>
   </main>
 </div>
 
@@ -117,6 +98,6 @@
 </div>
 
 <script src="sb-config.js"></script>
-<script src="system.js?v=5"></script>
+<script src="system.js?v=6"></script>
 </body>
 </html>

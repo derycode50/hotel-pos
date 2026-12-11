@@ -44,6 +44,7 @@
       <button data-view="bookings" class="tab">Bookings</button>
       <button data-view="guests" class="tab">Guests</button>
       <button data-view="payments" class="tab">Payments</button>
+      <button data-view="pos" class="tab">Restaurant &amp; bar</button>
       <button data-view="reports" class="tab">Reports</button>
     </nav>
     <div class="controls">
@@ -93,6 +94,14 @@
       <h3>Revenue, last 14 days</h3>
       <div id="chart" class="chart"></div>
     </section>
+  
+    <section id="view-pos" class="view" hidden>
+      <div class="section-head">
+        <h2>Restaurant and bar</h2>
+        <div class="row" id="pos-tools"></div>
+      </div>
+      <div id="pos-body"></div>
+    </section>
   </main>
 </div>
 
@@ -110,5 +119,6 @@
 
 <script src="sb-config.js"></script>
 <script src="system.js?v=6"></script>
+  <script src="pos.js?v=1"></script>
 </body>
 </html>

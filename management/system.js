@@ -89,6 +89,7 @@ async function load() {
   $("hotel-name").textContent = state.settings.hotel_name || "Derycode Hotel";
   $("sync-pill").textContent = "live";
   $("sync-pill").classList.add("live");
+  if (window.POS) { try { await POS.load(); } catch (e) { console.error(e); } }
   applyRole();
   render();
 }
@@ -181,6 +182,7 @@ function renderDirectors() {
     ["Occupancy today", `${occupancy}%`], ["ADR", money(Math.round(adr))],
     ["RevPAR", money(Math.round(revpar))], ["Outstanding", money(future)],
     ["Bookings on the books", booked.length], ["Guests registered", s.guests],
+    ...(window.POS ? window.POS.kpis() : []),
   ].map(([k, v]) => `<div class="kpi"><span>${k}</span><strong>${esc(v)}</strong></div>`).join("");
 
   const byMethod = {};
@@ -259,6 +261,7 @@ function render() {
   if (view === "bookings" && $("tbl-bookings")) renderBookings();
   if (view === "guests" && $("tbl-guests")) renderGuests();
   if (view === "payments" && $("tbl-payments")) renderPayments();
+  if (view === "pos" && $("pos-body") && window.POS) POS.render();
   if (view === "reports" && $("chart")) renderReports();
 }
 
@@ -514,15 +517,20 @@ $("login-form").addEventListener("submit", async (e) => {
   } catch (err) { $("login-error").textContent = err.message; }
 });
 
-$("signout").addEventListener("click", signOut);
-if ($("denied-out")) $("denied-out").addEventListener("click", signOut);
-$("modal-cancel").addEventListener("click", closeModal);
-$("modal-form").addEventListener("submit", (e) => { e.preventDefault(); if (onSave) guard(onSave); });
-$("btn-new-booking").addEventListener("click", newBooking);
-$("btn-new-booking-2").addEventListener("click", newBooking);
-$("btn-new-guest").addEventListener("click", newGuest);
-$("btn-new-room").addEventListener("click", newRoom);
-$("btn-new-payment").addEventListener("click", () => recordPayment(null));
+// The manager and directors pages do not have every button the desk has, so
+// each listener is attached only when its element exists. Previously a missing
+// button threw here and stopped the rest of this block, which left the tab bar
+// dead on those two consoles.
+const on = (id, fn) => { const el = $(id); if (el) el.addEventListener("click", fn); };
+on("signout", signOut);
+on("denied-out", signOut);
+on("modal-cancel", closeModal);
+if ($("modal-form")) $("modal-form").addEventListener("submit", (e) => { e.preventDefault(); if (onSave) guard(onSave); });
+on("btn-new-booking", newBooking);
+on("btn-new-booking-2", newBooking);
+on("btn-new-guest", newGuest);
+on("btn-new-room", newRoom);
+on("btn-new-payment", () => recordPayment(null));
 
 document.querySelectorAll(".tab").forEach((t) => t.addEventListener("click", () => {
   if (t.dataset.view === "directors" && !canManage()) return;

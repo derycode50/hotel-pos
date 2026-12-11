@@ -121,3 +121,23 @@ Sign in at `http://127.0.0.1:8000/admin/` to create the initial user if needed, 
 ### Production configuration
 
 Set `DJANGO_DEBUG=0`, a strong random `DJANGO_SECRET_KEY`, `DJANGO_ALLOWED_HOSTS`, and PostgreSQL connection variables (`DB_ENGINE=postgresql`, `DB_NAME`, `DB_USER`, `DB_PASSWORD`, `DB_HOST`, and `DB_PORT`) in the hosting environment. Deploy behind HTTPS with a production WSGI server and managed PostgreSQL backups. Database migrations must run before deploying an application release. PWA support caches static assets only; it does not support offline bookings or payments.
+
+## Restaurant and bar
+
+The front desk, manager and directors consoles share one restaurant and bar
+screen (`management/pos.js`). It is the same code in all three, so a bill taken
+at the desk is the same row the CEO sees in the revenue tiles.
+
+Before it can take orders, the tables must exist in the `hotel` schema. Run
+`sql/003_restaurant_bar.sql` once in the Supabase SQL editor for the project the
+consoles point at. Until then the screen shows a setup notice and the hotel side
+(rooms, bookings, payments, reports) keeps working untouched.
+
+Nothing is seeded. Add real dishes and drinks from "Add menu item" (manager and
+CEO only), or with SQL. Menu prices can only be changed by a manager or the CEO;
+the database enforces that, not just the page.
+
+Money from a settled bill goes into the existing `payments` table with
+`kind = 'Restaurant'` or `kind = 'Bar'`, so restaurant and bar takings appear in
+the same ledger, the same by-method table and the same monthly revenue as room
+payments.

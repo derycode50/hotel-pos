@@ -4,7 +4,7 @@ const SCHEMA = "hotel";
 const LS = "dery.hotel.session";
 
 let session = JSON.parse(localStorage.getItem(LS) || "null");
-let state = { rooms: [], bookings: [], guests: [], payments: [], settings: {} };
+let state = { rooms: [], bookings: [], guests: [], payments: [], settings: {}, staff: [], role: "none" };
 let view = "desk";
 
 const $ = (id) => document.getElementById(id);
@@ -72,18 +72,23 @@ function signOut() {
 }
 
 async function load() {
-  const [rooms, bookings, guests, payments, settings] = await Promise.all([
+  const [rooms, bookings, guests, payments, settings, staff] = await Promise.all([
     api("rooms?select=id,room_number,status,cleaning_status,notes,room_type_id,room_types(name,base_rate)&order=room_number"),
     api("bookings?select=id,booking_ref,guest_id,room_id,arrival_date,departure_date,status,rate,deposit,created_at,guests(full_name,phone),rooms(room_number)&order=id.desc&limit=500"),
     api("guests?select=id,guest_ref,full_name,phone,email,nationality,id_number,created_at&order=id.desc&limit=500"),
     api("payments?select=id,receipt_number,booking_id,guest_id,amount,method,kind,status,created_at,bookings(booking_ref),guests(full_name)&order=id.desc&limit=500"),
     api("settings?select=key,value"),
+    api("staff?select=id,user_id,email,full_name,role,active&order=role"),
   ]);
-  state = { rooms: rooms || [], bookings: bookings || [], guests: guests || [], payments: payments || [], settings: {} };
+  state = { rooms: rooms || [], bookings: bookings || [], guests: guests || [], payments: payments || [], settings: {}, staff: staff || [], role: "none" };
   (settings || []).forEach((r) => { state.settings[r.key] = r.value; });
+  const me = state.staff.find((x) => x.user_id && session.user && x.user_id === session.user.id);
+  state.role = me && me.active ? me.role : "none";
+  state.me = me || null;
   $("hotel-name").textContent = state.settings.hotel_name || "Derycode Hotel";
   $("sync-pill").textContent = "live";
   $("sync-pill").classList.add("live");
+  applyRole();
   render();
 }
 
@@ -113,8 +118,123 @@ function stats() {
   };
 }
 
+const canManage = () => state.role === "ceo" || state.role === "manager";
+const isCeo = () => state.role === "ceo";
+
+function applyRole() {
+  $("tab-directors").hidden = !canManage();
+  $("tab-staff").hidden = !isCeo();
+  if (state.role === "none") {
+    $("who").textContent = `${session.user ? session.user.email : ""} · no hotel role assigned`;
+    return;
+  }
+  const label = { ceo: "CEO and directors", manager: "Manager", receptionist: "Reception desk" }[state.role];
+  $("who").textContent = `${state.me && state.me.full_name ? state.me.full_name + " · " : ""}${label}`;
+  if ((view === "directors" && !canManage()) || (view === "staff" && !isCeo())) show("desk");
+}
+
+function show(name) {
+  view = name;
+  document.querySelectorAll(".tab").forEach((x) => x.classList.toggle("active", x.dataset.view === name));
+  document.querySelectorAll(".view").forEach((v) => { v.hidden = v.id !== `view-${name}`; });
+  render();
+}
+
+function monthKey() { return new Date().toISOString().slice(0, 7); }
+
+function renderDirectors() {
+  const t = today();
+  const m = monthKey();
+  const monthPay = state.payments.filter((p) => p.status === "Completed" && (p.created_at || "").slice(0, 7) === m);
+  const monthRevenue = monthPay.reduce((a, p) => a + Number(p.amount || 0), 0);
+  const s = stats();
+  const occupancy = s.rooms ? Math.round((s.occupied / s.rooms) * 100) : 0;
+  const occupiedRates = inHouse().map((b) => Number(b.rate || 0));
+  const adr = occupiedRates.length ? occupiedRates.reduce((a, b) => a + b, 0) / occupiedRates.length : 0;
+  const revpar = s.rooms ? (adr * s.occupied) / s.rooms : 0;
+  const booked = state.bookings.filter((b) => b.status !== "Cancelled" && b.status !== "Checked Out");
+  const future = booked.reduce((a, b) => a + Math.max(0, balanceOf(b)), 0);
+  $("dir-sub").textContent = `${state.settings.hotel_name || "Derycode Hotel"} · ${new Date().toLocaleDateString("en-GB", { day: "numeric", month: "long", year: "numeric" })}`;
+  $("dir-kpis").innerHTML = [
+    ["Revenue this month", money(monthRevenue)], ["Cash today", money(s.revenueToday)],
+    ["Occupancy today", `${occupancy}%`], ["ADR", money(Math.round(adr))],
+    ["RevPAR", money(Math.round(revpar))], ["Outstanding", money(future)],
+    ["Bookings on the books", booked.length], ["Guests registered", s.guests],
+  ].map(([k, v]) => `<div class="kpi"><span>${k}</span><strong>${esc(v)}</strong></div>`).join("");
+
+  const byMethod = {};
+  monthPay.forEach((p) => { byMethod[p.method] = (byMethod[p.method] || 0) + Number(p.amount || 0); });
+  const methodRows = Object.entries(byMethod).sort((a, b) => b[1] - a[1])
+    .map(([k, v]) => `<tr><td>${esc(k)}</td><td class="num">${money(v)}</td><td class="num">${monthRevenue ? Math.round((v / monthRevenue) * 100) : 0}%</td></tr>`).join("");
+  $("tbl-methods").innerHTML = `<thead><tr><th>Method</th><th class="num">Taken</th><th class="num">Share</th></tr></thead><tbody>${methodRows || `<tr><td colspan="3" class="muted">No money recorded this month yet.</td></tr>`}</tbody>`;
+
+  const week = new Date(Date.now() + 7 * 864e5).toISOString().slice(0, 10);
+  const arrivals = state.bookings.filter((b) => b.status === "Confirmed" && b.arrival_date >= t && b.arrival_date <= week)
+    .sort((a, b) => a.arrival_date.localeCompare(b.arrival_date));
+  $("tbl-arrivals").innerHTML = `<thead><tr><th>Date</th><th>Guest</th><th>Room</th><th class="num">Rate</th><th class="num">Balance</th></tr></thead><tbody>${arrivals.map((b) => `<tr><td>${esc(b.arrival_date)}</td><td>${esc(b.guests ? b.guests.full_name : "")}</td><td>${esc(b.rooms ? b.rooms.room_number : "-")}</td><td class="num">${money(b.rate)}</td><td class="num">${money(balanceOf(b))}</td></tr>`).join("") || `<tr><td colspan="5" class="muted">Nothing arriving in the next 7 days.</td></tr>`}</tbody>`;
+
+  const types = {};
+  state.rooms.forEach((r) => {
+    const key = r.room_type_id;
+    if (!types[key]) types[key] = { id: key, name: r.room_types ? r.room_types.name : "Unassigned", rate: r.room_types ? Number(r.room_types.base_rate) : 0, count: 0 };
+    types[key].count++;
+  });
+  const editable = canManage();
+  $("tbl-rates").innerHTML = `<thead><tr><th>Type</th><th class="num">Rooms</th><th class="num">Rate</th></tr></thead><tbody>${Object.values(types).map((x) => `<tr><td>${esc(x.name)}</td><td class="num">${x.count}</td><td class="num">${editable ? `<input type="number" step="1000" value="${x.rate}" data-rate-id="${x.id}" style="width:130px;text-align:right">` : money(x.rate)}</td></tr>`).join("")}</tbody>`;
+
+  $("settings-row").innerHTML = editable
+    ? `<label>Hotel name<input id="set-name" value="${esc(state.settings.hotel_name || "")}" style="width:240px"></label>
+       <label>Currency<input id="set-currency" value="${esc(state.settings.currency || "UGX")}" style="width:100px"></label>
+       <button class="primary" id="save-settings">Save</button>`
+    : "";
+  const btn = $("save-settings");
+  if (btn) btn.onclick = saveSettings;
+  document.querySelectorAll("input[data-rate-id]").forEach((el) => {
+    el.onchange = async () => {
+      try {
+        await api(`room_types?id=eq.${el.dataset.rateId}`, { method: "PATCH", body: { base_rate: Number(el.value) } });
+        await load();
+      } catch (e) { alert(e.message); }
+    };
+  });
+}
+
+async function saveSettings() {
+  try {
+    const name = $("set-name").value.trim();
+    const cur = $("set-currency").value.trim().toUpperCase() || "UGX";
+    await api("settings?on_conflict=key", { method: "POST", headers: { Prefer: "resolution=merge-duplicates" }, body: [{ key: "hotel_name", value: name }, { key: "currency", value: cur }] });
+    await load();
+  } catch (e) { alert(e.message); }
+}
+
+function renderStaff() {
+  const label = { ceo: "CEO and directors", manager: "Manager", receptionist: "Reception desk" };
+  const rows = state.staff.map((x) => `<tr>
+    <td>${esc(x.full_name || "")}</td><td>${esc(x.email)}</td>
+    <td><select data-role-id="${x.id}" ${isCeo() ? "" : "disabled"}>${["ceo", "manager", "receptionist"].map((r) => `<option value="${r}" ${x.role === r ? "selected" : ""}>${label[r]}</option>`).join("")}</select></td>
+    <td>${x.active ? "Active" : "Suspended"}</td>
+    <td>${isCeo() ? `<button class="mini" data-toggle-staff="${x.id}" data-active="${x.active}">${x.active ? "Suspend" : "Restore"}</button>` : ""}</td>
+  </tr>`).join("");
+  $("tbl-staff").innerHTML = `<thead><tr><th>Name</th><th>Email</th><th>Rights</th><th>State</th><th></th></tr></thead><tbody>${rows || `<tr><td colspan="5" class="muted">No staff yet.</td></tr>`}</tbody>`;
+  document.querySelectorAll("select[data-role-id]").forEach((el) => {
+    el.onchange = async () => {
+      try { await api(`staff?id=eq.${el.dataset.roleId}`, { method: "PATCH", body: { role: el.value } }); await load(); }
+      catch (e) { alert(e.message); }
+    };
+  });
+  document.querySelectorAll("button[data-toggle-staff]").forEach((el) => {
+    el.onclick = async () => {
+      try { await api(`staff?id=eq.${el.dataset.toggleStaff}`, { method: "PATCH", body: { active: el.dataset.active !== "true" } }); await load(); }
+      catch (e) { alert(e.message); }
+    };
+  });
+}
+
 function render() {
   if (view === "desk") renderDesk();
+  if (view === "directors") renderDirectors();
+  if (view === "staff") renderStaff();
   if (view === "bookings") renderBookings();
   if (view === "guests") renderGuests();
   if (view === "payments") renderPayments();
@@ -378,10 +498,9 @@ $("btn-new-room").addEventListener("click", newRoom);
 $("btn-new-payment").addEventListener("click", () => recordPayment(null));
 
 document.querySelectorAll(".tab").forEach((t) => t.addEventListener("click", () => {
-  view = t.dataset.view;
-  document.querySelectorAll(".tab").forEach((x) => x.classList.toggle("active", x === t));
-  document.querySelectorAll(".view").forEach((v) => { v.hidden = v.id !== `view-${view}`; });
-  render();
+  if (t.dataset.view === "directors" && !canManage()) return;
+  if (t.dataset.view === "staff" && !isCeo()) return;
+  show(t.dataset.view);
 }));
 
 async function start() {

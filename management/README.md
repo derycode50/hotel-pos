@@ -4,6 +4,20 @@
 signs staff in, and reads and writes a Postgres database, so every booking,
 payment and room status is stored on the server and is the same on every device.
 
+## Three levels of rights
+
+1. CEO and directors, every right: hotel settings, room rates, staff and rights,
+   deleting receipts, plus the directors dashboard with month revenue, ADR,
+   RevPAR, money by method and the arrivals board.
+2. Manager, runs operations: rooms, rates, bookings, guests, payments, and the
+   directors dashboard read only for settings and staff.
+3. Reception desk, front of house only: bookings, check in and out, guests and
+   taking payments. No settings, no rates, no staff.
+
+The database enforces this with row level security through `hotel.current_role()`,
+`hotel.can_manage()` and `hotel.is_ceo()`, so the rights hold even if someone
+calls the API directly instead of using the page.
+
 ## What works
 
 * Sign in with a staff account (Supabase Auth). Nothing is readable without one.

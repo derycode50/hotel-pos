@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Derycode Hotel</title>
-<link rel="stylesheet" href="styles.css?v=3">
+<link rel="stylesheet" href="styles.css">
 </head>
 <body>
 
@@ -35,6 +35,8 @@
       <button data-view="guests" class="tab">Guests</button>
       <button data-view="payments" class="tab">Payments</button>
       <button data-view="reports" class="tab">Reports</button>
+      <button data-view="directors" class="tab" id="tab-directors" hidden>Directors</button>
+      <button data-view="staff" class="tab" id="tab-staff" hidden>Staff</button>
     </nav>
     <div class="controls">
       <span id="sync-pill" class="pill">connecting</span>
@@ -73,6 +75,26 @@
       <div class="table-wrap"><table id="tbl-payments"></table></div>
     </section>
 
+    <section id="view-directors" class="view" hidden>
+      <h2>Directors dashboard</h2>
+      <p class="sub" id="dir-sub"></p>
+      <div class="kpis" id="dir-kpis"></div>
+      <h3>Money by method, this month</h3>
+      <div class="table-wrap"><table id="tbl-methods"></table></div>
+      <h3>Arrivals, next 7 days</h3>
+      <div class="table-wrap"><table id="tbl-arrivals"></table></div>
+      <h3>Room rates</h3>
+      <div class="table-wrap"><table id="tbl-rates"></table></div>
+      <h3>Hotel settings</h3>
+      <div class="row" id="settings-row"></div>
+    </section>
+
+    <section id="view-staff" class="view" hidden>
+      <h2>Staff and rights</h2>
+      <p class="sub">CEO and directors hold every right: settings, rates, staff, receipts, everything. Managers run operations and see the directors dashboard. Reception works bookings, guests and payments only.</p>
+      <div class="table-wrap"><table id="tbl-staff"></table></div>
+    </section>
+
     <section id="view-reports" class="view" hidden>
       <h2>Reports</h2>
       <div class="kpis" id="report-kpis"></div>
@@ -95,6 +117,6 @@
 </div>
 
 <script src="sb-config.js"></script>
-<script src="system.js?v=3"></script>
+<script src="system.js"></script>
 </body>
 </html>

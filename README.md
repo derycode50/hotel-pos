@@ -65,3 +65,26 @@ The operational database is stored at `hotel.db` beside `main.py`. SQLite uses w
 Open **Financial Management > Accounting** to view the chart of accounts, filter and export a trial balance, and inspect journal entry lines. New booking deposits, payments, and checkout invoices post balanced, immutable journal entries. Administrator and Hotel Manager roles have access; the Accountant role can access the accounting and reporting pages.
 
 Existing financial records are preserved but are not automatically backfilled. The Accounting page reports payments and invoices without journal entries; reconcile those legacy transactions and establish opening balances before using the ledger as a complete financial statement.
+
+## Responsive multi-hotel web app
+
+The separate `web\` project is the start of the online version. It has responsive screens for hotel workspaces, dashboard, rooms, guests, bookings/check-in/out, payments, housekeeping, maintenance, reports, and administrator-managed staff. A user's hotel membership determines which workspace and role they can access. The existing Windows desktop app continues to work independently.
+
+The web project currently uses SQLite for local development and can use PostgreSQL in deployment. It does not import the desktop `hotel.db`; migrate and reconcile a copy before using this for live operations. The existing accounting ledger, invoices, receipt printing, room photos, and backup/restore workflows still need migration before the web app replaces the desktop app.
+
+### Run locally
+
+```powershell
+cd web
+python -m pip install -r requirements.txt
+python manage.py migrate
+python manage.py createsuperuser
+$env:DJANGO_DEBUG = "1"
+python manage.py runserver
+```
+
+Sign in at `http://127.0.0.1:8000/admin/` to create the initial user if needed, then use the web app to create a hotel workspace and add staff accounts. For LAN testing, set `DJANGO_ALLOWED_HOSTS` to include the computer's LAN hostname/IP before starting the server. Do not expose Django's development server to the public internet.
+
+### Production configuration
+
+Set `DJANGO_DEBUG=0`, a strong random `DJANGO_SECRET_KEY`, `DJANGO_ALLOWED_HOSTS`, and PostgreSQL connection variables (`DB_ENGINE=postgresql`, `DB_NAME`, `DB_USER`, `DB_PASSWORD`, `DB_HOST`, and `DB_PORT`) in the hosting environment. Deploy behind HTTPS with a production WSGI server and managed PostgreSQL backups. Database migrations must run before deploying an application release. PWA support caches static assets only; it does not support offline bookings or payments.

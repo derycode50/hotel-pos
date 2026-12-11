@@ -6,3 +6,8 @@ hotel.db-wal
 build/
 dist/
 installer/
+web/db.sqlite3
+web/db.sqlite3-shm
+web/db.sqlite3-wal
+web/staticfiles/
+.env

@@ -4,6 +4,7 @@
   --warn: #b7791f; --bad: #c53030; --soft: #f4f7fb;
 }
 * { box-sizing: border-box; }
+[hidden] { display: none !important; }
 body {
   margin: 0; background: var(--soft); color: var(--ink);
   font-family: "Segoe UI", system-ui, -apple-system, sans-serif; font-size: 15px;

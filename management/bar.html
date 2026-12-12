@@ -1,0 +1,78 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="theme-color" content="#132132">
+<title>Derycode Hotel · Bar POS</title>
+<link rel="stylesheet" href="styles.css?v=7">
+  <link rel="stylesheet" href="theme.css?v=1">
+</head>
+<body data-mode="desk" data-start="bar">
+
+<div id="login" class="login">
+  <form id="login-form" class="login-card">
+    <div class="mark">DH</div>
+    <h1>Derycode Hotel</h1>
+    <p class="sub">Sign in to the bar till</p>
+    <label>Email<input id="email" type="email" autocomplete="username" required></label>
+    <label>Password<input id="password" type="password" autocomplete="current-password" required></label>
+    <button type="submit" class="primary">Sign in</button>
+    <p id="login-error" class="error"></p>
+  </form>
+</div>
+
+<div id="denied" class="login" hidden>
+  <div class="login-card">
+    <div class="mark">DH</div>
+    <h1>Wrong console</h1>
+    <p class="sub" id="denied-msg"></p>
+    <button id="denied-out" class="primary">Sign out</button>
+  </div>
+</div>
+
+<div id="app" class="app" hidden>
+  <header class="bar">
+    <div class="brand">
+      <span class="mark small">DH</span>
+      <div>
+        <h1 id="hotel-name">Bar POS</h1>
+        <p class="sub" id="who"></p>
+      </div>
+    </div>
+
+    <div class="controls">
+      <span id="sync-pill" class="pill">connecting</span>
+      <button id="signout" class="ghost">Sign out</button>
+    </div>
+  </header>
+
+  <main>
+    <section id="view-bar" class="view" hidden>
+      <div class="section-head">
+        <h2>Bar POS</h2>
+        <div class="row" id="pos-tools-bar"></div>
+      </div>
+      <p class="sub">Bar bills only. Restaurant bills are on the Restaurant POS tab.</p>
+      <div id="pos-body-bar"></div>
+    </section>
+  </main>
+</div>
+
+<div id="modal" class="modal" hidden>
+  <form id="modal-form" class="modal-card">
+    <h2 id="modal-title"></h2>
+    <div id="modal-body"></div>
+    <p id="modal-error" class="error"></p>
+    <div class="row end">
+      <button type="button" id="modal-cancel" class="ghost">Cancel</button>
+      <button type="submit" class="primary" id="modal-save">Save</button>
+    </div>
+  </form>
+</div>
+
+<script src="sb-config.js"></script>
+<script src="system.js?v=8"></script>
+  <script src="pos.js?v=3"></script>
+</body>
+</html>

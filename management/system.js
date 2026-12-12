@@ -6,7 +6,7 @@ const LS = "dery.hotel.session";
 let session = JSON.parse(localStorage.getItem(LS) || "null");
 let state = { rooms: [], bookings: [], guests: [], payments: [], settings: {}, staff: [], role: "none", roomTypes: [], audit: null };
 const MODE = document.body.dataset.mode || "desk";
-let view = document.querySelector(".tab.active") ? document.querySelector(".tab.active").dataset.view : "desk";
+let view = document.body.dataset.start || (document.querySelector(".tab.active") ? document.querySelector(".tab.active").dataset.view : "desk");
 const q = { bookings: "", guests: "", payments: "" };
 
 const $ = (id) => document.getElementById(id);

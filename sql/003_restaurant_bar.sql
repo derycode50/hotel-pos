@@ -32,9 +32,9 @@ create table if not exists hotel.pos_tabs (
   tab_ref    text not null unique,
   outlet     text not null check (outlet in ('restaurant','bar')),
   table_no   text,
-  room_id    uuid references hotel.rooms(id) on delete set null,
-  guest_id   uuid references hotel.guests(id) on delete set null,
-  opened_by  uuid references hotel.staff(id) on delete set null,
+  room_id    bigint references hotel.rooms(id) on delete set null,
+  guest_id   bigint references hotel.guests(id) on delete set null,
+  opened_by  bigint references hotel.staff(id) on delete set null,
   status     text not null default 'Open' check (status in ('Open','Closed','Void')),
   opened_at  timestamptz not null default now(),
   closed_at  timestamptz

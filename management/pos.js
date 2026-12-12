@@ -4,7 +4,7 @@
 (function () {
   const st = () => window.__pos || (window.__pos = {
     cats: [], menu: [], tabs: [], lines: [],
-    ready: false, sel: { outlet: "restaurant", tab: null }, notice: "",
+    ready: false, sel: { outlet: "restaurant", tabs: {} }, notice: "",
   });
 
   const M = (n) => (typeof money === "function" ? money(n) : "UGX " + Number(n || 0).toLocaleString());
@@ -14,6 +14,11 @@
   const tabTotal = (id) => st().lines.filter((l) => l.tab_id === id).reduce((a, l) => a + lineTotal(l), 0);
   const openTabs = () => st().tabs.filter((t) => t.status === "Open");
   const isManager = () => (typeof canManage === "function" ? canManage() : false);
+
+  // The restaurant and the bar are separate tills on separate tabs, so each
+  // keeps its own selected bill. Rooms live on Room management, not here.
+  const cur = (o) => st().sel.tabs[o || st().sel.outlet] || null;
+  const setCur = (id, o) => { st().sel.tabs[o || st().sel.outlet] = id || null; };
 
   async function load() {
     const s = st();
@@ -31,7 +36,10 @@
     s.notice = s.ready
       ? ""
       : "The restaurant and bar tables are not in this database yet. Run sql/003_restaurant_bar.sql in the Supabase SQL editor once, then reload this page. The hotel side keeps working meanwhile.";
-    if (s.sel.tab && !s.tabs.some((t) => t.id === s.sel.tab && t.status === "Open")) s.sel.tab = null;
+    Object.keys(s.sel.tabs).forEach((o) => {
+      const id = s.sel.tabs[o];
+      if (id && !s.tabs.some((t) => t.id === id && t.status === "Open")) s.sel.tabs[o] = null;
+    });
   }
 
   // Money taken today by outlet, read from the one payments ledger.
@@ -55,7 +63,7 @@
 
   async function openTab() {
     const s = st();
-    const table = (document.getElementById("pos-table") || {}).value || "";
+    const table = (document.getElementById("pos-table-" + outlet) || document.getElementById("pos-table") || {}).value || "";
     const outlet = s.sel.outlet;
     const me = (state.me && state.me.id) || null;
     const [row] = await api("pos_tabs?select=*", {
@@ -66,23 +74,23 @@
         outlet, table_no: table || null, opened_by: me, status: "Open",
       },
     });
-    s.sel.tab = row.id;
+    setCur(row.id, outlet);
     await load();
     render();
   }
 
   async function addItem(itemId) {
     const s = st();
-    if (!s.sel.tab) throw new Error("Open a bill first, or tap one from the list.");
+    if (!cur()) throw new Error("Open a bill first, or tap one from the list.");
     const item = s.menu.find((m) => m.id === itemId);
     if (!item) return;
-    const existing = s.lines.find((l) => l.tab_id === s.sel.tab && l.item_id === itemId);
+    const existing = s.lines.find((l) => l.tab_id === cur() && l.item_id === itemId);
     if (existing) {
       await api(`pos_tab_items?id=eq.${existing.id}`, { method: "PATCH", body: { qty: Number(existing.qty) + 1 } });
     } else {
       await api("pos_tab_items", {
         method: "POST",
-        body: { tab_id: s.sel.tab, item_id: item.id, name: item.name, qty: 1, unit_price: Number(item.price) },
+        body: { tab_id: cur(), item_id: item.id, name: item.name, qty: 1, unit_price: Number(item.price) },
       });
     }
     await load();
@@ -97,12 +105,12 @@
 
   async function settle() {
     const s = st();
-    const tab = s.tabs.find((t) => t.id === s.sel.tab);
+    const tab = s.tabs.find((t) => t.id === cur());
     if (!tab) throw new Error("Pick a bill to settle.");
     const lines = s.lines.filter((l) => l.tab_id === tab.id);
     if (!lines.length) throw new Error("Nothing on this bill yet.");
     const total = lines.reduce((a, l) => a + lineTotal(l), 0);
-    const method = (document.getElementById("pos-method") || {}).value || "Cash";
+    const method = (document.getElementById("pos-method-" + tab.outlet) || document.getElementById("pos-method") || {}).value || "Cash";
     await api("payments", {
       method: "POST",
       body: {
@@ -117,28 +125,29 @@
       },
     });
     await api(`pos_tabs?id=eq.${tab.id}`, { method: "PATCH", body: { status: "Closed", closed_at: new Date().toISOString() } });
-    s.sel.tab = null;
+    setCur(null);
     await load();
     render();
   }
 
   async function voidTab() {
     const s = st();
-    const tab = s.tabs.find((t) => t.id === s.sel.tab);
+    const tab = s.tabs.find((t) => t.id === cur());
     if (!tab) return;
     if (!confirm(`Void ${tab.tab_ref}? No money is recorded and the bill disappears from the open list.`)) return;
     await api(`pos_tabs?id=eq.${tab.id}`, { method: "PATCH", body: { status: "Void", closed_at: new Date().toISOString() } });
-    s.sel.tab = null;
+    setCur(null);
     await load();
     render();
   }
 
-  function menuModal() {
+  function menuModal(outlet) {
     if (typeof openModal !== "function") return;
+    const sell = outlet === "bar" ? "bar" : "restaurant";
     openModal("Add a menu item", [
       { name: "name", label: "Item", required: true },
       { name: "price", label: "Price", type: "number", step: "500", required: true, value: 0 },
-      { name: "outlet", label: "Sold in", type: "select", options: [{ value: "restaurant", label: "Restaurant" }, { value: "bar", label: "Bar" }] },
+      { name: "outlet", label: "Sold in", type: "select", options: [{ value: "restaurant", label: "Restaurant", selected: sell === "restaurant" }, { value: "bar", label: "Bar", selected: sell === "bar" }] },
       { name: "category", label: "Category" },
     ], async () => {
       const f = (typeof formData === "function") ? formData() : {};
@@ -159,11 +168,13 @@
     });
   }
 
-  function render() {
-    const body = document.getElementById("pos-body");
-    if (!body) return;
+  function render(forced) {
     const s = st();
-    const tools = document.getElementById("pos-tools");
+    const outlet = forced === "bar" || forced === "restaurant" ? forced : s.sel.outlet;
+    s.sel.outlet = outlet;
+    const body = document.getElementById("pos-body-" + outlet) || document.getElementById("pos-body");
+    if (!body) return;
+    const tools = document.getElementById("pos-tools-" + outlet) || document.getElementById("pos-tools");
 
     if (!s.ready) {
       if (tools) tools.innerHTML = "";
@@ -175,22 +186,17 @@
       return;
     }
 
-    const outlet = s.sel.outlet;
     const menu = s.menu.filter((m) => m.outlet === outlet && m.active !== false);
     const tabs = openTabs().filter((t) => t.outlet === outlet);
-    const sel = s.tabs.find((t) => t.id === s.sel.tab && t.status === "Open") || null;
+    const sel = s.tabs.find((t) => t.id === cur(outlet) && t.status === "Open") || null;
     const lines = sel ? s.lines.filter((l) => l.tab_id === sel.id) : [];
     const total = lines.reduce((a, l) => a + lineTotal(l), 0);
     const label = outlet === "bar" ? "Bar" : "Restaurant";
 
     if (tools) {
       tools.innerHTML = `
-        <div class="seg">
-          <button data-pos="outlet" data-v="restaurant" class="${outlet === "restaurant" ? "on" : ""}">Restaurant</button>
-          <button data-pos="outlet" data-v="bar" class="${outlet === "bar" ? "on" : ""}">Bar</button>
-        </div>
-        <label class="sub" style="display:flex;align-items:center;gap:8px">Table or room
-          <input id="pos-table" placeholder="e.g. 4" style="width:104px">
+        <label class="sub" style="display:flex;align-items:center;gap:8px">Table
+          <input id="pos-table-${outlet}" placeholder="e.g. 4" style="width:104px">
         </label>
         <button class="primary" data-pos="open">Open a ${label.toLowerCase()} bill</button>
         ${isManager() ? `<button class="ghost" data-pos="menu">Add menu item</button>` : ""}`;
@@ -199,8 +205,7 @@
     const kpi = [
       ["Open bills", String(tabs.length)],
       ["Open value", M(tabs.reduce((a, t) => a + tabTotal(t.id), 0))],
-      ["Restaurant today", M(todayBy("Restaurant"))],
-      ["Bar today", M(todayBy("Bar"))],
+      [`${label} today`, M(todayBy(label))],
     ].map(([k, v]) => `<div class="kpi"><span>${k}</span><strong>${esc(v)}</strong></div>`).join("");
 
     const tabChips = tabs.length
@@ -240,7 +245,7 @@
               ${billLines}
               <div class="bill-total"><span>Total</span><strong>${M(total)}</strong></div>
               <div style="display:grid;gap:8px;margin-top:12px">
-                <select id="pos-method">${["Cash", "MTN Mobile Money", "Airtel Money", "Bank transfer", "Debit card", "Credit card"].map((m) => `<option>${m}</option>`).join("")}</select>
+                <select id="pos-method-${outlet}">${["Cash", "MTN Mobile Money", "Airtel Money", "Bank transfer", "Debit card", "Credit card"].map((m) => `<option>${m}</option>`).join("")}</select>
                 <button class="primary" data-pos="settle" ${lines.length ? "" : "disabled"}>Settle ${M(total)}</button>
                 <div class="row" style="gap:8px">
                   <button class="ghost" data-pos="back" style="flex:1">Back to bills</button>
@@ -258,17 +263,17 @@
     if (!btn) return;
     const act = btn.dataset.pos;
     try {
-      if (act === "outlet") { st().sel.outlet = btn.dataset.v; st().sel.tab = null; render(); }
+      if (act === "outlet") { st().sel.outlet = btn.dataset.v; render(btn.dataset.v); }
       if (act === "open") await openTab();
-      if (act === "select") { st().sel.tab = btn.dataset.id; render(); }
+      if (act === "select") { setCur(btn.dataset.id); render(); }
       if (act === "add") await addItem(btn.dataset.id);
       if (act === "del") await removeLine(btn.dataset.id);
       if (act === "settle") await settle();
       if (act === "void") await voidTab();
-      if (act === "menu") menuModal();
-      if (act === "back") { st().sel.tab = null; render(); }
+      if (act === "menu") menuModal(st().sel.outlet);
+      if (act === "back") { setCur(null); render(); }
     } catch (err) { alert(err.message); }
   });
 
-  window.POS = { load, render, kpis };
+  window.POS = { load, render, kpis, outlet: () => st().sel.outlet };
 })();

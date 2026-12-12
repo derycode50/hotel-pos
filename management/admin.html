@@ -5,7 +5,7 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <meta name="theme-color" content="#132132">
 <title>Derycode Hotel · Directors</title>
-<link rel="stylesheet" href="styles.css?v=6">
+<link rel="stylesheet" href="styles.css?v=7">
   <link rel="stylesheet" href="theme.css?v=1">
 </head>
 <body data-mode="admin">
@@ -43,9 +43,10 @@
     <nav class="tabs">
       <button data-view="directors" class="tab active">Directors</button>
       <button data-view="staff" class="tab">Staff and rights</button>
-      <button data-view="rooms" class="tab">Rooms and rates</button>
+      <button data-view="desk" class="tab">Room management</button>
       <button data-view="payments" class="tab">Payments</button>
-      <button data-view="pos" class="tab">Restaurant &amp; bar</button>
+      <button data-view="restaurant" class="tab">Restaurant POS</button>
+      <button data-view="bar" class="tab">Bar POS</button>
       <button data-view="reports" class="tab">Reports</button>
       <button data-view="activity" class="tab">Activity</button>
     </nav>
@@ -78,7 +79,18 @@
       <div class="table-wrap"><table id="tbl-staff"></table></div>
     </section>
 
-    <section id="view-rooms" class="view" hidden>
+    <section id="view-desk" class="view">
+      <div class="kpis" id="kpis"></div>
+      <div class="section-head">
+        <h2>Room rack</h2>
+        <div class="row">
+          <button id="btn-new-booking" class="primary">New booking</button>
+          <button id="btn-new-room" class="ghost">Add room</button>
+        </div>
+      </div>
+      <div id="rack" class="rack"></div>
+      <p class="sub">Tap a room to take it, check a guest out, take money, or mark it clean, dirty or out of service.</p>
+
       <div class="section-head"><h2>Room types and rates</h2>
         <div class="row">
           <button id="btn-new-type" class="ghost">Add room type</button>
@@ -98,6 +110,24 @@
         </div>
       </div>
       <div class="table-wrap"><table id="tbl-payments"></table></div>
+    </section>
+
+    <section id="view-restaurant" class="view" hidden>
+      <div class="section-head">
+        <h2>Restaurant POS</h2>
+        <div class="row" id="pos-tools-restaurant"></div>
+      </div>
+      <p class="sub">Restaurant bills only. Bar bills are on the Bar POS tab, and rooms are on Room management.</p>
+      <div id="pos-body-restaurant"></div>
+    </section>
+
+    <section id="view-bar" class="view" hidden>
+      <div class="section-head">
+        <h2>Bar POS</h2>
+        <div class="row" id="pos-tools-bar"></div>
+      </div>
+      <p class="sub">Bar bills only. Restaurant bills are on the Restaurant POS tab.</p>
+      <div id="pos-body-bar"></div>
     </section>
 
     <section id="view-reports" class="view" hidden>
@@ -125,14 +155,6 @@
       <p class="sub">Every booking, payment, check in, check out, rate change and rights change, with who did it and when.</p>
       <div class="table-wrap"><table id="tbl-audit"></table></div>
     </section>
-  
-    <section id="view-pos" class="view" hidden>
-      <div class="section-head">
-        <h2>Restaurant and bar</h2>
-        <div class="row" id="pos-tools"></div>
-      </div>
-      <div id="pos-body"></div>
-    </section>
   </main>
 </div>
 
@@ -149,7 +171,7 @@
 </div>
 
 <script src="sb-config.js"></script>
-<script src="system.js?v=6"></script>
-  <script src="pos.js?v=2"></script>
+<script src="system.js?v=7"></script>
+  <script src="pos.js?v=3"></script>
 </body>
 </html>

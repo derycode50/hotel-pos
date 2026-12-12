@@ -43,9 +43,11 @@
     <nav class="tabs">
       <button data-view="directors" class="tab active">Directors</button>
       <button data-view="staff" class="tab">Staff and rights</button>
+      <button data-view="rooms" class="tab">Rooms and rates</button>
       <button data-view="payments" class="tab">Payments</button>
       <button data-view="pos" class="tab">Restaurant &amp; bar</button>
       <button data-view="reports" class="tab">Reports</button>
+      <button data-view="activity" class="tab">Activity</button>
     </nav>
     <div class="controls">
       <span id="sync-pill" class="pill">connecting</span>
@@ -76,17 +78,52 @@
       <div class="table-wrap"><table id="tbl-staff"></table></div>
     </section>
 
+    <section id="view-rooms" class="view" hidden>
+      <div class="section-head"><h2>Room types and rates</h2>
+        <div class="row">
+          <button id="btn-new-type" class="ghost">Add room type</button>
+          <button id="btn-new-room-2" class="primary">Add room</button>
+        </div>
+      </div>
+      <div class="table-wrap"><table id="tbl-room-types"></table></div>
+      <h3>Rooms</h3>
+      <div class="table-wrap"><table id="tbl-rooms"></table></div>
+    </section>
+
     <section id="view-payments" class="view" hidden>
       <div class="section-head"><h2>Payments</h2>
-        <button id="btn-new-payment" class="primary">Record payment</button></div>
+        <div class="row">
+          <input id="search-payments" placeholder="Search receipt, guest or method">
+          <button id="btn-new-payment" class="primary">Record payment</button>
+        </div>
+      </div>
       <div class="table-wrap"><table id="tbl-payments"></table></div>
     </section>
 
     <section id="view-reports" class="view" hidden>
-      <h2>Reports</h2>
+      <div class="section-head"><h2>Reports</h2>
+        <div class="row">
+          <button class="primary" data-print="day-close">Print day close</button>
+          <button class="ghost" data-export="payments">Payments CSV</button>
+          <button class="ghost" data-export="bookings">Bookings CSV</button>
+          <button class="ghost" data-export="guests">Guests CSV</button>
+        </div>
+      </div>
       <div class="kpis" id="report-kpis"></div>
-      <h3>Revenue, last 14 days</h3>
+      <h3>Money taken, last 14 days</h3>
       <div id="chart" class="chart"></div>
+      <h3>Occupancy, ADR and RevPAR, last 14 days</h3>
+      <div class="table-wrap"><table id="trend"></table></div>
+      <h3>Arrivals and departures today</h3>
+      <div class="table-wrap"><table id="tbl-today"></table></div>
+    </section>
+
+    <section id="view-activity" class="view" hidden>
+      <div class="section-head"><h2>Activity trail</h2>
+        <button id="btn-refresh-audit" class="ghost">Refresh</button>
+      </div>
+      <p class="sub">Every booking, payment, check in, check out, rate change and rights change, with who did it and when.</p>
+      <div class="table-wrap"><table id="tbl-audit"></table></div>
     </section>
   
     <section id="view-pos" class="view" hidden>

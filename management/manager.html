@@ -42,6 +42,7 @@
     </div>
     <nav class="tabs">
       <button data-view="directors" class="tab active">Overview</button>
+      <button data-view="rooms" class="tab">Rooms and rates</button>
       <button data-view="bookings" class="tab">Bookings</button>
       <button data-view="guests" class="tab">Guests</button>
       <button data-view="payments" class="tab">Payments</button>
@@ -71,29 +72,64 @@
       </div>
     </section>
 
+    <section id="view-rooms" class="view" hidden>
+      <div class="section-head"><h2>Room types and rates</h2>
+        <div class="row">
+          <button id="btn-new-type" class="ghost">Add room type</button>
+          <button id="btn-new-room-2" class="primary">Add room</button>
+        </div>
+      </div>
+      <div class="table-wrap"><table id="tbl-room-types"></table></div>
+      <h3>Rooms</h3>
+      <div class="table-wrap"><table id="tbl-rooms"></table></div>
+    </section>
+
     <section id="view-bookings" class="view" hidden>
       <div class="section-head"><h2>Bookings</h2>
-        <button id="btn-new-booking-2" class="primary">New booking</button></div>
+        <div class="row">
+          <input id="search-bookings" placeholder="Search guest, room or reference">
+          <button id="btn-new-booking-2" class="primary">New booking</button>
+        </div>
+      </div>
       <div class="table-wrap"><table id="tbl-bookings"></table></div>
     </section>
 
     <section id="view-guests" class="view" hidden>
       <div class="section-head"><h2>Guests</h2>
-        <button id="btn-new-guest" class="primary">Add guest</button></div>
+        <div class="row">
+          <input id="search-guests" placeholder="Search name, phone or email">
+          <button id="btn-new-guest" class="primary">Add guest</button>
+        </div>
+      </div>
       <div class="table-wrap"><table id="tbl-guests"></table></div>
     </section>
 
     <section id="view-payments" class="view" hidden>
       <div class="section-head"><h2>Payments</h2>
-        <button id="btn-new-payment" class="primary">Record payment</button></div>
+        <div class="row">
+          <input id="search-payments" placeholder="Search receipt, guest or method">
+          <button id="btn-new-payment" class="primary">Record payment</button>
+        </div>
+      </div>
       <div class="table-wrap"><table id="tbl-payments"></table></div>
     </section>
 
     <section id="view-reports" class="view" hidden>
-      <h2>Reports</h2>
+      <div class="section-head"><h2>Reports</h2>
+        <div class="row">
+          <button class="primary" data-print="day-close">Print day close</button>
+          <button class="ghost" data-export="payments">Payments CSV</button>
+          <button class="ghost" data-export="bookings">Bookings CSV</button>
+          <button class="ghost" data-export="guests">Guests CSV</button>
+        </div>
+      </div>
       <div class="kpis" id="report-kpis"></div>
-      <h3>Revenue, last 14 days</h3>
+      <h3>Money taken, last 14 days</h3>
       <div id="chart" class="chart"></div>
+      <h3>Occupancy, ADR and RevPAR, last 14 days</h3>
+      <div class="table-wrap"><table id="trend"></table></div>
+      <h3>Arrivals and departures today</h3>
+      <div class="table-wrap"><table id="tbl-today"></table></div>
     </section>
   
     <section id="view-pos" class="view" hidden>

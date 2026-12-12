@@ -95,3 +95,20 @@ tr:last-child td { border-bottom: none; }
   .tabs { order: 3; width: 100%; margin-left: 0; }
   main { padding: 16px 14px 50px; }
 }
+
+/* printing: folios, receipts and the day close */
+#print-area { display: none; }
+@media print {
+  body.printing > *:not(#print-area) { display: none !important; }
+  body.printing #print-area { display: block; }
+  #print-area .doc { font-family: Georgia, "Times New Roman", serif; color: #111; padding: 0 6mm; }
+  #print-area h1 { font-size: 19pt; margin: 0 0 2pt; }
+  #print-area h2 { font-size: 12pt; margin: 14pt 0 6pt; text-transform: uppercase; letter-spacing: 0.08em; }
+  #print-area .doc-sub { font-size: 9pt; color: #444; margin: 0 0 10pt; }
+  #print-area .doc-foot { font-size: 8.5pt; color: #555; margin-top: 10pt; }
+  #print-area table { width: 100%; border-collapse: collapse; font-size: 10pt; margin-top: 4pt; }
+  #print-area th { text-align: left; border-bottom: 1.2px solid #111; padding: 4pt 3pt; font-size: 9pt; }
+  #print-area td { border-bottom: 0.5px solid #bbb; padding: 4pt 3pt; }
+  #print-area .num { text-align: right; }
+  #print-area tr.total td { font-weight: bold; border-top: 1.2px solid #111; border-bottom: none; }
+}
